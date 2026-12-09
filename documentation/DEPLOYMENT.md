@@ -60,7 +60,7 @@ Never disable Windows Firewall entirely.
 
 ## 4. Install the app
 
-The ready-to-install APK is `release/NetVoice.apk` (versionCode 4, versionName 1.1.0, control port TCP 6000). Phones running 1.0.0 (versionCode 3 or lower) still use TCP 5000: update them in place with this APK, or start the server with `--tcp-port 5000` for them. Check it against `release/SHA256SUMS.txt` before copying it:
+The ready-to-install APK is `release/NetVoice.apk` (versionCode 5, versionName 1.2.0: control port TCP 6000 and consent-based private-call invitations). Update **every** phone: 1.0.0 (versionCode 3 or lower) still uses TCP 5000, and apps before 1.2.0 cannot see or answer invitations. Check it against `release/SHA256SUMS.txt` before copying it:
 
 ```powershell
 Get-FileHash release\NetVoice.apk -Algorithm SHA256

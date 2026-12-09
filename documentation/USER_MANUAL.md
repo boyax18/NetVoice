@@ -22,11 +22,16 @@ The app remembers your username and server address next time.
 After connecting you see two lists:
 
 - **Group channels** — tap a group (for example *General*, *Staff*, *Trainees*) to join it. Everyone in the group hears whoever is speaking.
-- **People** — tap a person for a **private call**. Only the two of you hear each other. The call connects immediately; it ends when either of you leaves.
+- **People** — tap a person to **invite** them to a **private call**. Only the two of you hear each other once it starts.
+  - While the invitation is pending, a banner shows **Calling … — Cancel invitation**. You both stay in your groups and keep hearing them.
+  - The invited person sees **… invites you to a private call** with **Accept** and **Decline** (the phone vibrates).
+  - The call starts only when they tap **Accept**. An unanswered invitation expires after 30 s.
+  - You cannot invite someone who is speaking, already in a private call, or answering another invitation.
+  - When either of you taps **End private call**, both of you return to the group you were in before the call.
 
-Status labels: *Available*, *In General*, *In a private call*, *Speaking*. A red dot means someone is speaking.
+Status labels: *Available*, *In General*, *In a private call*, *Speaking*, *Invitation sent · waiting for an answer*, *Invites you to a private call*. A red dot means someone is speaking; an amber dot marks a pending invitation.
 
-You can be in one group or one private call at a time. Choosing another one moves you there.
+You can be in one group or one private call at a time. Choosing another group moves you there. To invite someone else, end your private call first.
 
 ## 3. Talk
 
@@ -41,7 +46,7 @@ Incoming voice plays from the loudspeaker. Use the phone's **volume buttons** to
 
 ## 4. Leave or disconnect
 
-- **Leave channel** / **End private call** returns you to the lists.
+- **Leave channel** returns you to the lists. **End private call** returns both of you to your previous groups.
 - **◀ Channels** shows the lists without leaving your channel.
 - **Disconnect** signs you out.
 
@@ -54,6 +59,11 @@ Incoming voice plays from the loudspeaker. Use the phone's **volume buttons** to
 | X is speaking | Wait until the channel is clear |
 | Talk time limit reached | Release and press again to continue |
 | Microphone permission denied | You can listen but not talk; allow the microphone in Settings |
+| X declined the private call / X did not answer | Your invitation ended; you are still in your group |
+| You missed a private call invitation from X | An invitation expired after 30 s without an answer |
+| X is speaking; try again when they finish | Accept was refused so nobody is cut off mid-sentence; the invitation stays open, so tap **Accept** again |
+| Answer or cancel the current private call invitation first | Only one invitation at a time |
+| Private call ended · back in General | The call ended and you returned to your previous group |
 
 ## Privacy notice
 

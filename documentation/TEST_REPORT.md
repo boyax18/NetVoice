@@ -2,6 +2,39 @@
 
 Evidence labels: **[auto]** automated/simulated clients, **[1-phone]** one physical phone, **[N-phone]** several physical phones, **[owner]** owner-supplied.
 
+## Checkpoint 8 — owner multi-phone session; consent-based invitations (2026-12-09)
+
+### Owner multi-phone session (owner-performed, agent-analysed from the server log)
+
+The owner tested several Android phones running 1.1.0 against the agent's server (`python -u server\main.py --stats-interval 10`, TCP 6000/UDP 6001). The laptop was on `172.28.53.0/24` (5 GHz, channel 36). The owner reported: "Physical communication testing across multiple Android devices was successful", and found one session-management issue (below). The phones were not instrumented: there was no ADB access, no capture, and phone models were not recorded. Evidence is the server log, analysed by the agent with ad-hoc Python log parsing (log and scripts kept out of Git).
+
+| Item | Server-log evidence (12:15–13:30) |
+|---|---|
+| Clients | 42 TCP connections / 42 UDP registrations from 5 client names (A17, Clydeszz, Jo Mama, Sphinx0945, sheena) on `172.28.53.x`; up to **5 connected at once** (12:44:51). No simulated client was connected after 12:01 |
+| Two-way voice (AUD-04/TST-01) | 507 talk bursts (363 group, 144 direct); 44 direct calls in both directions between phones (e.g. A17 → Clydeszz ×9, Clydeszz → A17 ×7, Sphinx0945 → Jo Mama ×7); 62,789 frames accepted, 112,100 forwarded |
+| One speaker → many listeners (SES-02) | 67 ten-second windows in which every accepted General frame was forwarded to ≥ 2 phones; at 12:45:32, 353 frames → 1,412 copies (4 listeners each) with 5 phones connected |
+| Competing speakers (TST-03) | 802 `talk_denied busy`; one speaker per session at all times |
+| Independent sessions (SES-03) | 44 grants while another session had an active speaker (e.g. 12:31:49 General speaker A17 while direct session 1006 speaker Clydeszz) |
+| Other counters | `audio_drop_rate_limited` 516 (0.8 % of accepted), `audio_drop_wrong_session` 79, `audio_drop_stale_burst` 24, `heartbeat_timeouts` 7, `reconnect_replaced` 1 |
+| Issue found by the owner | Starting a one-to-one call moved the selected user out of General without consent. Fixed below |
+
+Intelligibility and audio quality are the owner's assessment. The agent did not listen to or record this session.
+
+### Consent-based direct-call invitations (SES-01, SES-04, UI-03, TST-06)
+
+The implementation follows `protocol/README.md` §4.3 and `DECISIONS.md` "Direct-call invitations". Protocol version stays 1; UDP, audio and ports are unchanged. All results below are **[auto]** (laptop only).
+
+| Check | Command / method | Result |
+|---|---|---|
+| Python regression | `python -m unittest discover -s server\tests` (repo root) | **72 tests OK** (was 59). 16 new hub tests (12 `InvitationTests`, 4 `SessionTests`) replace 3 immediate-call tests and cover invitation delivery while both users stay in General, accept, decline, cancel, 30 s expiry (pending at 29.9 s, expired at 30.0 s), role checks (`unknown_invite`), `unknown_user`/`self_call`, speaker and direct-session protection (`peer_busy`), `already_in_call`, one invitation per user (`invite_pending`), accept refused while either user speaks (`speaking`, invitation kept), crossed invitations, caller/callee disconnect, return to previous group after leave/peer leave/peer switch/peer disconnect, return to lobby, group audio resuming. The real-socket integration test checks that General audio still reaches both users while the invitation is pending and that both return to General after the call |
+| Android regression and build | `gradlew.bat --no-daemon :app:testDebugUnitTest :app:assembleRelease --rerun-tasks` | BUILD SUCCESSFUL; JVM tests **21/21** (new `InvitationsTest` 3: message parsing, malformed input, closing notices) |
+| Signature and metadata | `apksigner verify --print-certs -v`, `aapt dump badging` | v2 verified, 1 signer, certificate SHA-256 `60afc201…d167` (unchanged); versionCode **5**, versionName **1.2.0**, min SDK 26, target SDK 37, permissions unchanged |
+| Artifact | `release/NetVoice.apk` | 701,510 bytes, SHA-256 `c66f28edd61ffe3a7ec6e70d0ce7656cc953b7ff3f612c2822208f18ee19aa6c` (`sha256sum -c` OK) |
+| Live server, CLI | Server 1.2.0 with default options; `sim_client.py --call Ana` against `--group 1 --answer decline` / `--answer accept --listen 6` / no answer | Decline: both told `declined`. Accept: direct session 1000, 100/100 frames, 0 missing. No answer: invitation 3 sent 13:58:07.750, **expired 13:58:37.861** (30.1 s; 250 ms server tick) |
+| Live server, scripted | `invite_live2.py` (scratch, SimClient over the laptop's Wi-Fi address, loopback in practice) | **10/10**: invitation delivered; invited user still hears General; accept refused while a party speaks; call opens on accept; private-call and speaking users cannot be invited; call end returns Ana to General and Ben to Staff; crossed invitations open one call; caller disconnect closes the invitation; peer disconnect returns the other user to General. Server log lines `invitation … refused: speaking/peer_busy` and `returned to General/Staff` confirm each step |
+
+**Not yet verified (physical).** The 1.2.0 APK has not been installed on any phone. The laptop is now on `10.222.197.0/24`, and the A17 is not reachable over wireless ADB. The Accept/Decline/Cancel banner, vibration, People labels and return-to-group behaviour have not been seen on a phone.
+
 ## Default port change to TCP 6000 / UDP 6001 (2026-12-09)
 
 Owner request: change the default ports from TCP 5000/UDP 5001 to TCP 6000/UDP 6001. All evidence in this section is **[auto]** (laptop only). No phone has run the 1.1.0 app yet.

@@ -28,7 +28,9 @@ Use this procedure for the final demonstration (FIN-03). Record each step's actu
 | 3 | A holds PTT and speaks; then B holds and replies | The listener hears clear speech; both screens show the current speaker |
 | 4 | A and B press PTT at the same moment | Only one is granted; the other shows "… is speaking" |
 | 5 | (3 phones) C joins General; A speaks | B and C both hear A |
-| 6 | A taps C in **People** | A and C enter a private call; B no longer hears A |
+| 6 | A taps C in **People**; C taps **Decline** | A sees "C declined"; A and C stay in General throughout |
+| 6a | A taps C again; C taps **Accept** | Until C accepts, A and C still hear General. Then A and C enter a private call and B no longer hears A |
+| 6b | A taps **End private call** | A and C both return to General and hear B again |
 | 7 | (4 phones) B and D join **Staff** while A↔C talk | Both sessions can speak at the same time; no cross-talk |
 | 8 | A holds PTT and closes the app or turns off Wi-Fi | Others see the speaker cleared within 15 s; they can talk again |
 | 9 | Stop the server (Ctrl+C), wait, start it again | Phones show "Reconnecting", then reconnect and rejoin their group |

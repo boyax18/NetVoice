@@ -66,6 +66,19 @@ class HubHarness:
     def frame(self, client: Client, **message: Any) -> None:
         self.hub.frame(client, body(**message))
 
+    def invite(self, caller: Client, callee: Client) -> int:
+        """Send a direct-call invitation and return its id (asserts that it is pending)."""
+        self.frame(caller, type="call", user_id=callee.id)
+        invite = self.last(callee, "invite")
+        assert invite["direction"] == "incoming" and invite["peer_id"] == caller.id, invite
+        return invite["invite_id"]
+
+    def open_call(self, caller: Client, callee: Client) -> int:
+        """Invite and accept; returns the direct session id."""
+        self.frame(callee, type="call_accept", invite_id=self.invite(caller, callee))
+        assert caller.session is not None and caller.session.kind == "direct", "call not opened"
+        return caller.session.id
+
     def messages(self, client: Client, mtype: str) -> list[dict[str, Any]]:
         return [m for m in self.sent[client.id] if m["type"] == mtype]
 

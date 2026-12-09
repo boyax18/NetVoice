@@ -21,6 +21,7 @@ HELLO_TIMEOUT_S = 10.0
 HEARTBEAT_INTERVAL_MS = 5000
 HEARTBEAT_TIMEOUT_MS = 15000
 DEFAULT_MAX_TALK_MS = 60000
+INVITE_TIMEOUT_MS = 30000  # unanswered direct-call invitations expire after this
 
 # Audio format
 SAMPLE_RATE = 16000
@@ -155,7 +156,10 @@ CLIENT_MESSAGES: dict[str, tuple[dict[str, str], dict[str, str]]] = {
     "hello": ({"protocol": _UINT, "username": "str"}, {"resume_token": "str", "client": "str"}),
     "ping": ({"t": _UINT}, {}),
     "join": ({"session_id": _UINT}, {}),
-    "call": ({"user_id": _UINT}, {}),
+    "call": ({"user_id": _UINT}, {}),  # invite a user to a direct session (needs acceptance)
+    "call_accept": ({"invite_id": _UINT}, {}),
+    "call_decline": ({"invite_id": _UINT}, {}),
+    "call_cancel": ({"invite_id": _UINT}, {}),
     "leave": ({}, {}),
     "talk_request": ({"session_id": _UINT}, {}),
     "talk_release": ({"session_id": _UINT, "burst_id": _UINT}, {}),

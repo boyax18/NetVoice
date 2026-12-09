@@ -38,4 +38,5 @@ data class UiState(
     val floorScope: String = "session",
     val maxTalkMs: Long = 60000,
     val reconnectAttempt: Int = 0,
+    val invitation: Invitation? = null,
 )

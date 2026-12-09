@@ -121,12 +121,27 @@ class IntegrationTests(unittest.TestCase):
         for x in (a, b, c):
             x.join(1)
         a.send({"type": "call", "user_id": b.client_id})
+        invite = b.expect("invite", lambda m: m["direction"] == "incoming")
+        self.assertEqual((invite["peer_id"], invite["timeout_ms"]), (a.client_id, 30000))
+        a.expect("invite", lambda m: m["direction"] == "outgoing")
+        # until Ben accepts, both still hear General
+        grant = c.talk(1, tone_frames(0.1))
+        self.assertEqual(grant["type"], "talk_granted")
+        self.assertEqual(len(a.collect_audio(0.4)), 5)
+        self.assertEqual(len(b.collect_audio(0.4)), 5)
+        b.send({"type": "call_accept", "invite_id": invite["invite_id"]})
+        a.expect("invite_closed", lambda m: m["reason"] == "accepted")
         session = a.expect("session", lambda m: m["reason"] == "call")["session"]
         b.expect("session", lambda m: m["reason"] == "call")
         grant = a.talk(session["id"], tone_frames(0.2))
         self.assertEqual(grant["type"], "talk_granted")
         self.assertEqual(len(b.collect_audio(0.5)), 10)
         self.assertIsNone(c.recv_audio(0.2))
+        # ending the call returns both to General
+        b.send({"type": "leave"})
+        for x in (a, b):
+            back = x.expect("session", lambda m: m["reason"] == "call_ended")["session"]
+            self.assertEqual(back["id"], 1)
 
     def test_contention_only_one_speaker(self) -> None:
         clients = [self.client(f"U{i}") for i in range(5)]

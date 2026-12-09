@@ -3,14 +3,15 @@
 ## By design
 
 - **No security.** No authentication, confidentiality, or encryption. Use on trusted local networks only.
-- **Foreground only.** The app disconnects when it leaves the screen (background voice is out of scope) and reconnects on return. The screen stays on while connected.
+- **Foreground only.** The app disconnects when it leaves the screen (background voice is out of scope) and reconnects on return. The screen stays on while connected. Invitations reach only phones that have NetVoice open; a phone that goes to the background closes its pending invitation (`disconnected`).
 - **Half-duplex.** One speaker per session (default) or per server (`--floor global`). Maximum talk time 60 s by default.
 - **Uncompressed audio.** PCM at 256 kbps per stream (~275 kbps on the network). The server sends one copy per listener.
 - **Manual configuration.** IPv4 only; the server address is typed in. No automatic discovery.
 - **Fixed groups.** Group channels are set when the server starts; users cannot create groups.
-- **Private calls connect without acceptance.** A user already in a private call, or currently speaking, is reported as busy.
-- **In-memory server.** A server restart clears sessions; phones reconnect and rejoin their last group, but private calls are not restored.
+- **Private calls need acceptance, one invitation at a time.** Each user can have only one pending invitation (sent or received), and an unanswered invitation expires after 30 s. Users who are speaking, in a private call, or answering another invitation cannot be invited. Accepting is refused while either user is speaking. There is no ringtone: the invitation is a banner with a short vibration.
+- **In-memory server.** A server restart clears sessions and invitations; phones reconnect and rejoin their last group (the group before a private call), but private calls are not restored.
 - **Simple loss concealment.** An isolated lost frame is replaced by an attenuated copy of the previous frame; longer gaps are skipped.
+- **Older apps.** Apps before 1.2.0 ignore invitations (an invitation to them expires after 30 s), and their private-call taps become invitations that the other user must accept. Update every phone to 1.2.0.
 - **Reachability.** The laptop must be reachable from the phones (not behind NAT from their side), and TCP 6000/UDP 6001 must be allowed by its firewall and any routers in between.
 - **Reconnection delay.** After a server restart or network loss, retries back off 1, 2, 4, 8, 8 … s. If the laptop firewall silently drops connection attempts while the server is down, each attempt also waits 5 s, so recovery after the server returns can take up to ~13 s (7.4 s measured on the A17).
 - **Microphone source varies by phone.** NetVoice records from `MIC` (no echo cancellation or noise suppression), because on the Galaxy A17 `VOICE_COMMUNICATION` was about 40 dB quieter. Levels on other phones are untested. Hold the phone 10–30 cm from the mouth.
@@ -18,13 +19,15 @@
 
 ## Verification gaps (update as tests are performed)
 
-See `IMPLEMENTATION_TRACKER.md` and `TEST_REPORT.md` for current status. As of Checkpoint 7 (Galaxy A17 instrumented; a second phone seen only on the server):
+See `IMPLEMENTATION_TRACKER.md` and `TEST_REPORT.md` for current status. As of Checkpoint 8 (A17 instrumented in Checkpoints 6–7; owner multi-phone session observed on the server only):
 
+- **Consent-based invitations (1.2.0) have only been tested with simulated clients.** No phone has run 1.2.0. The Accept/Decline/Cancel banner, vibration, 30 s expiry, refusal messages and return to the previous group have not been seen on a phone.
+- The owner reports that multi-device communication (up to 5 phones, 1.1.0) was successful, and the server log confirms two-way direct calls, group calls with up to 4 listeners per frame, busy denials and concurrent sessions. The phones were not instrumented. Intelligibility is the owner's judgment, and phone models, playback statistics and latency were not recorded.
+- During that session the server dropped 516 frames (0.8 %) at its per-client rate limit, probably bursts released after Wi-Fi stalls. The cause has not been analysed.
 - Offline operation was shown on the A17 during a ≈52 s internet outage with no cellular service. It was not captured with TShark, and playback on the receiving phone was not instrumented.
-- Owner speech through `MIC` reached the server at −16 to −23 dBFS, but it has not been recorded by a simulated client, and the owner has not yet judged its intelligibility on the other phone. Loud speech close to the A17 peaked at full scale (possible clipping).
-- The A17 trimmed ~8% of the audio received from the second phone to bound latency; the cause (sender pacing or Wi-Fi bunching) is not yet analysed.
-- The microphone-permission denial path has not been exercised on the phone.
-- Two physical phones are available. Physical one-speaker/multi-listener tests need three phones and two concurrent sessions need four.
+- Owner speech through `MIC` has not been recorded and measured by a simulated client (AUD-01). Loud speech close to the A17 peaked at full scale (possible clipping).
+- The A17 trimmed ~8 % of the audio received from a second phone to bound latency. The cause (sender pacing or Wi-Fi bunching) has not been analysed.
+- The microphone-permission denial path has not been exercised on a phone.
 - End-to-end latency on phones has not been measured.
-- Only 2.4 GHz (channel 7, one router) has been used. 5 GHz operation and cross-router operation have not been physically demonstrated.
+- Bands: Checkpoints 6–7 used 2.4 GHz (channel 7, router `192.168.100.0/24`). In the owner's session the laptop used 5 GHz (channel 36, another router, `172.28.53.0/24`), but the phones' bands were not recorded, so 5 GHz phone operation is not demonstrated. Cross-router operation (phones and laptop on different routers) has not been tested.
 - Wi-Fi loss and roaming on the phone have not been tested (server restart, app backgrounding and explicit disconnect have).

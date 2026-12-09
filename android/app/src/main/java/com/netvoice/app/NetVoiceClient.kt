@@ -103,7 +103,11 @@ class NetVoiceClient private constructor(private val context: Context) {
     fun connect(host: String, username: String) = handler.post { doConnect(host, username, resume = false) }
     fun disconnect() = handler.post { userDisconnect() }
     fun joinGroup(id: Long) = handler.post { send(JSONObject().put("type", "join").put("session_id", id)) }
+    /** Invites a user to a private call; the call opens only when they accept (server-enforced). */
     fun call(userId: Long) = handler.post { send(JSONObject().put("type", "call").put("user_id", userId)) }
+    fun acceptInvite() = handler.post { answerInvite("call_accept", incoming = true) }
+    fun declineInvite() = handler.post { answerInvite("call_decline", incoming = true) }
+    fun cancelInvite() = handler.post { answerInvite("call_cancel", incoming = false) }
     fun leave() = handler.post { send(JSONObject().put("type", "leave")) }
     fun pttDown() = handler.post { onPttDown() }
     fun pttUp() = handler.post { onPttUp() }
@@ -271,7 +275,7 @@ class NetVoiceClient private constructor(private val context: Context) {
         pttHeld = false
         state = state.copy(
             users = emptyList(), groups = emptyList(), session = null, ptt = Ptt.IDLE,
-            voiceReady = false, selfId = null,
+            voiceReady = false, selfId = null, invitation = null,
         )
     }
 
@@ -294,6 +298,8 @@ class NetVoiceClient private constructor(private val context: Context) {
             "talk_granted" -> onGranted(message.getLong("session_id"), message.getLong("burst_id"))
             "talk_denied" -> onDenied(message)
             "talk_revoked" -> onRevoked(message.getLong("burst_id"))
+            "invite" -> onInvite(message)
+            "invite_closed" -> onInviteClosed(message)
             "error" -> onServerError(message)
             "bye" -> byeReason = message.optString("reason")
             "pong" -> Unit
@@ -372,9 +378,12 @@ class NetVoiceClient private constructor(private val context: Context) {
             stopTalking(sendRelease = false) // leaving a session releases the floor on the server
             activeSessionId = session?.id ?: -1
             jitter.reset()
-            lastGroupId = if (session?.kind == "group") session.id else null
+            // A direct call keeps the group it interrupted: the server returns us there when the call ends,
+            // and a reconnection during the call rejoins it (direct sessions are not restored).
+            if (session?.kind == "group") lastGroupId = session.id else if (session == null) lastGroupId = null
             notice = when {
                 session == null && reason == "call_ended" -> "Private call ended"
+                session != null && reason == "call_ended" -> "Private call ended · back in ${session.name}"
                 session != null && reason == "call" -> "Private call: ${session.name}"
                 else -> null
             }
@@ -392,10 +401,40 @@ class NetVoiceClient private constructor(private val context: Context) {
             "unsupported_protocol" -> "This app version does not match the server version."
             "server_full" -> "The server is full."
             "unknown_user" -> "That user is no longer connected."
-            "peer_busy" -> m.optString("message", "That user is busy.")
+            "peer_busy" -> sentence(m.optString("message", "That user is busy"))
+            "already_in_call" -> "End your private call before inviting someone else."
+            "invite_pending" -> "Answer or cancel the current private call invitation first."
+            "unknown_invite" -> "That private call invitation is no longer available."
+            "speaking" -> sentence(m.optString("message", "Someone is speaking"))
             else -> m.optString("message", code)
         }
-        if (m.optBoolean("fatal")) fatalError = text else update { copy(notice = text) }
+        when {
+            m.optBoolean("fatal") -> fatalError = text
+            code == "unknown_invite" -> update { copy(notice = text, invitation = null) }
+            else -> update { copy(notice = text) }
+        }
+    }
+
+    // ---------------------------------------------------------------- private-call invitations
+    private fun onInvite(m: JSONObject) {
+        val received = Invitations.parse(m) ?: return
+        Log.i(TAG, "invitation ${received.id} ${if (received.incoming) "from" else "to"} ${received.peerName}")
+        update { copy(invitation = received, notice = null) }
+    }
+
+    private fun onInviteClosed(m: JSONObject) {
+        val current = state.invitation ?: return
+        if (m.optLong("invite_id") != current.id) return
+        val reason = m.optString("reason")
+        Log.i(TAG, "invitation ${current.id} $reason")
+        val text = Invitations.closedNotice(reason, current.incoming, m.optString("peer_name", current.peerName))
+        update { copy(invitation = null, notice = text ?: notice) }
+    }
+
+    private fun answerInvite(type: String, incoming: Boolean) {
+        val invitation = state.invitation ?: return
+        if (invitation.incoming != incoming) return
+        send(JSONObject().put("type", type).put("invite_id", invitation.id))
     }
 
     // ---------------------------------------------------------------- push-to-talk
@@ -543,7 +582,7 @@ class NetVoiceClient private constructor(private val context: Context) {
         private const val TAG = "NetVoice"
         private const val MAX_BACKOFF_MS = 8000L
         private const val REQUEST_TIMEOUT_MS = 3000L
-        private val USER_ACTIONS = setOf("join", "call", "leave", "talk_request")
+        private val USER_ACTIONS = setOf("join", "call", "call_accept", "call_decline", "call_cancel", "leave", "talk_request")
 
         @SuppressLint("StaticFieldLeak") // holds the application context only
         @Volatile private var instance: NetVoiceClient? = null
@@ -555,6 +594,9 @@ class NetVoiceClient private constructor(private val context: Context) {
     }
 }
 
+/** Ends a server text ("Ana is speaking") with a period. Usernames are never re-cased. */
+private fun sentence(text: String): String = if (text.endsWith(".")) text else "$text."
+
 private fun JSONArray.objects(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }
 
 private fun JSONObject.optLongOrNull(name: String): Long? = if (!has(name) || isNull(name)) null else getLong(name)
@@ -565,5 +607,5 @@ private fun hexToBytes(hex: String): ByteArray = ByteArray(hex.length / 2) {
 
 /** Version string without depending on generated BuildConfig. */
 internal object BuildConfigInfo {
-    const val VERSION = "1.1.0"
+    const val VERSION = "1.2.0"
 }

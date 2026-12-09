@@ -25,7 +25,7 @@ ENV-03 ended at project initialization. Later tasks were authorized on 2026-12-0
 | Remove `WifiInfo` wireless measurement from the approved technologies | RSSI/frequency monitoring is excluded. Wi-Fi band use is a property of the hardware, not of NetVoice. |
 | Per-session speaking floor by default, with `--floor global` server option | The proposal implies one speaker at a time; the extension requires one speaker per session. Supporting both keeps the proposal's behavior available and makes the active mode explicit in `welcome.floor_scope`. |
 | Groups are server-configured channels (`--groups`, default `General,Staff,Trainees`) | Deterministic, matches walkie-talkie channels, needs no administrator UI or persistence. |
-| Direct sessions connect immediately without an accept step, unless the peer is busy | Mirrors a radio private call and avoids an invitation state machine; a user can leave at any time. Busy = already in a direct session or currently speaking. |
+| Direct sessions connect immediately without an accept step, unless the peer is busy | Mirrors a radio private call and avoids an invitation state machine; a user can leave at any time. Busy = already in a direct session or currently speaking. **Superseded on 2026-12-09 by consent-based invitations (see "Direct-call invitations").** |
 | Full-snapshot `roster` and `session` messages instead of deltas | Small user counts; snapshots are idempotent and avoid client desynchronization. |
 | UDP endpoint learned from the source address of a token-bearing REGISTER | Works through NAT and across routed subnets; the client never needs to know its own address. |
 | Audio forwarded unchanged; server validates source endpoint, session, speaker, burst, rate, and replay window | Simple, low-latency relay that is server-authoritative and prevents stale bursts from leaking. |
@@ -75,3 +75,19 @@ ENV-03 ended at project initialization. Later tasks were authorized on 2026-12-0
 | Protocol version stays **1** | Ports are not part of the wire format: the frames, packets and test vectors are unchanged, and the client learns the UDP port from `welcome.udp_port`. |
 | App version 1.1.0 (versionCode 4), same signing certificate | The Android app only hard-codes the control port, so a 1.0.0 app (versionCode ≤ 3) cannot reach a server on the new default. Phones must be updated in place with the new APK, or the server can be started with `--tcp-port 5000` for old apps (UDP then follows `--udp-port`, announced in `welcome`). |
 | Wireshark analysis uses Decode As for TCP 6000 | Wireshark assigns TCP 6000 to the X11 dissector, which misreads NetVoice frames. `-d tcp.port==6000,data -d udp.port==6001,data` shows the raw payload. |
+
+## Direct-call invitations (2026-12-09)
+
+Owner request after multi-phone testing: starting a one-to-one call pulled the selected user out of General without their consent.
+
+| Decision | Rationale |
+|---|---|
+| `call` now creates an invitation; new client messages `call_accept`, `call_decline`, `call_cancel` (`invite_id`) and server messages `invite`, `invite_closed`; protocol version stays 1 | Additive control messages only. UDP packets, audio and ports 6000/6001 are unchanged. Keeping version 1 lets older apps connect: their `call` becomes an invitation the other user must accept, and they ignore unknown server messages. A version bump would have locked them out. |
+| All invitation rules are enforced in the server `Hub` | The server stays authoritative. A modified or older client cannot pull another user into a call. Both users stay in their sessions until acceptance. |
+| One pending invitation per user (as caller or invited user); `peer_busy` / `invite_pending` otherwise | Avoids queues and ambiguous multi-invite UIs. A caller must cancel before inviting someone else. |
+| Users who are speaking or in a direct session cannot be invited; a caller in a direct session gets `already_in_call` | An invitation must not interrupt an active speaker or an existing private call. |
+| Acceptance refused with `speaking` while either user holds a floor; the invitation stays pending | Acceptance moves both users out of their groups. Doing that mid-burst would cut off a speaker, so the user retries after the speaker finishes. |
+| Crossed invitations (B calls A while A's invitation to B is pending) count as acceptance | Both users asked for the same call. Rejecting one of them as busy would leave both waiting. |
+| 30 s expiry checked in the server's 250 ms `tick` (`invite_timeout_ms`, not a command-line option) | Required by the owner. The server clock decides, so a phone's clock or a lost tap cannot keep an invitation alive. |
+| The server records each user's group at acceptance and returns both users there when the call ends (leave, peer disconnect, or peer switching group). The app also keeps that group for reconnection | Required by the owner. A user who explicitly joins another group goes there instead. Users not in a group before the call return to the lobby. |
+| Android: banner with Accept/Decline (invited user) or Cancel (caller) on both screens, a short vibration for an incoming invitation, and amber status in People. No ringtone or notification | Minimal UI that satisfies the requirement. Background operation is out of scope, so a system notification would never be seen. |

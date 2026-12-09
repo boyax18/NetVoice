@@ -58,6 +58,7 @@ class MainActivity : Activity() {
     private var pendingConnect: Pair<String, String>? = null
     private var backCallback: Any? = null
     private var keepScreenOn = false
+    private var lastInviteId: Long? = null
 
     // One listener object per activity instance so an older instance stopping late cannot detach a newer one.
     private val stateListener = NetVoiceClient.Listener { render(it) }
@@ -79,6 +80,7 @@ class MainActivity : Activity() {
     private lateinit var currentText: TextView
     private lateinit var groupList: LinearLayout
     private lateinit var userList: LinearLayout
+    private lateinit var lobbyInvite: InviteBanner
 
     // Talk screen
     private lateinit var talkView: View
@@ -91,6 +93,7 @@ class MainActivity : Activity() {
     private lateinit var voiceText: TextView
     private lateinit var talkNotice: TextView
     private lateinit var leaveButton: Button
+    private lateinit var talkInvite: InviteBanner
 
     private val prefs by lazy { getSharedPreferences("netvoice", MODE_PRIVATE) }
 
@@ -257,6 +260,8 @@ class MainActivity : Activity() {
         root.addView(lobbyStatus.margins(top = 8))
         lobbyNotice = noticeView()
         root.addView(lobbyNotice.margins(top = 8))
+        lobbyInvite = InviteBanner()
+        root.addView(lobbyInvite.root.margins(top = 8))
 
         currentCard = card().apply {
             background = pressable(rounded(Palette.SURFACE_ALT, 14, Palette.BLUE))
@@ -274,7 +279,8 @@ class MainActivity : Activity() {
         root.addView(groupList.margins(top = 8))
 
         root.addView(label("People", 18f, Palette.TEXT, bold = true).margins(top = 20))
-        root.addView(label("Tap a person for a private (one-to-one) call.", 13f, Palette.MUTED))
+        root.addView(label("Tap a person to invite them to a private (one-to-one) call. It starts when they accept.",
+            13f, Palette.MUTED))
         userList = vertical()
         root.addView(userList.margins(top = 8))
         return scrollScreen(root)
@@ -290,6 +296,8 @@ class MainActivity : Activity() {
         talkStatus = label("", 13f, Palette.GREEN, bold = true).apply { gravity = Gravity.END }
         header.addView(talkStatus, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         root.addView(header)
+        talkInvite = InviteBanner()
+        root.addView(talkInvite.root.margins(top = 8))
 
         talkTitle = label("", 26f, Palette.TEXT, bold = true)
         root.addView(talkTitle.margins(top = 12))
@@ -469,6 +477,13 @@ class MainActivity : Activity() {
         if (online) {
             renderLobby(state)
             renderTalk(state)
+            lobbyInvite.render(state)
+            talkInvite.render(state)
+        }
+        val invite = state.invitation
+        if (invite?.id != lastInviteId) {
+            lastInviteId = invite?.id
+            if (invite?.incoming == true) container.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         }
         if (state.ptt != lastPtt) {
             if (state.ptt == Ptt.TALKING) pttButton.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -534,12 +549,17 @@ class MainActivity : Activity() {
         if (others.isEmpty()) {
             userList.addView(label("No other users are connected yet.", 14f, Palette.MUTED))
         }
+        val invite = state.invitation
         for (user in others) {
             val group = state.groups.firstOrNull { it.id == user.sessionId }
             val inMyCall = session?.isDirect == true && session.members.any { it.id == user.id }
+            val invited = invite != null && !invite.incoming && invite.peerId == user.id
+            val inviting = invite != null && invite.incoming && invite.peerId == user.id
             val detail = when {
                 user.speaking -> "Speaking"
                 inMyCall -> "In a private call with you"
+                invited -> "Invitation sent · waiting for an answer"
+                inviting -> "Invites you to a private call"
                 group != null -> "In ${group.name}"
                 user.sessionId != null -> "In a private call"
                 else -> "Available"
@@ -547,12 +567,16 @@ class MainActivity : Activity() {
             val accent = when {
                 user.speaking -> Palette.RED
                 inMyCall -> Palette.BLUE
+                invited || inviting -> Palette.AMBER
                 else -> null
             }
             userList.addView(
                 row(user.name, detail, accent, inMyCall) {
                     if (inMyCall) showScreen(Screen.TALK) else client.call(user.id)
-                }.apply { contentDescription = "${user.name}, $detail. Tap for a private call." }.margins(bottom = 8),
+                }.apply {
+                    contentDescription = "${user.name}, $detail. " +
+                        if (inMyCall) "Tap to open the call." else "Tap to invite to a private call."
+                }.margins(bottom = 8),
             )
         }
     }
@@ -632,6 +656,50 @@ class MainActivity : Activity() {
         }
         voiceText.setTextColor(if (state.voiceReady) Palette.MUTED else Palette.AMBER)
         renderNotice(talkNotice, state.notice)
+    }
+
+    /** Pending private-call invitation: Accept/Decline for the invited user, Cancel for the caller. */
+    private inner class InviteBanner {
+        val root: LinearLayout = card().apply {
+            background = rounded(Palette.SURFACE_ALT, 14, Palette.AMBER)
+            visibility = View.GONE
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        private val title = label("", 17f, Palette.TEXT, bold = true)
+        private val detail = label("", 14f, Palette.MUTED)
+        private val answers = horizontal()
+        private val cancel = actionButton("Cancel invitation", Palette.RED, filled = false) { client.cancelInvite() }
+
+        init {
+            root.addView(title)
+            root.addView(detail.margins(top = 4))
+            answers.addView(actionButton("Accept", Palette.GREEN) { client.acceptInvite() },
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(8) })
+            answers.addView(actionButton("Decline", Palette.RED, filled = false) { client.declineInvite() },
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            root.addView(answers.margins(top = 12))
+            root.addView(cancel.margins(top = 12))
+        }
+
+        fun render(state: UiState) {
+            val invite = state.invitation
+            root.visibility = if (invite == null) View.GONE else View.VISIBLE
+            if (invite == null) return
+            val group = state.session?.takeIf { !it.isDirect }?.name
+            val seconds = invite.timeoutMs / 1000
+            if (invite.incoming) {
+                title.text = "📞 ${invite.peerName} invites you to a private call"
+                detail.text = (if (group != null) "You stay in $group until you accept. " else "") +
+                    "The invitation expires after $seconds s."
+            } else {
+                title.text = "📞 Calling ${invite.peerName}…"
+                detail.text = "Waiting for ${invite.peerName} to accept. " +
+                    (if (group != null) "You stay in $group until then. " else "") +
+                    "The invitation expires after $seconds s."
+            }
+            answers.visibility = if (invite.incoming) View.VISIBLE else View.GONE
+            cancel.visibility = if (invite.incoming) View.GONE else View.VISIBLE
+        }
     }
 
     private companion object {

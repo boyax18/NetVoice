@@ -92,6 +92,11 @@ class MessageValidationTests(unittest.TestCase):
 
     def test_field_types(self) -> None:
         validate_client_message({"type": "join", "session_id": 1})
+        for mtype in ("call_accept", "call_decline", "call_cancel"):
+            validate_client_message({"type": mtype, "invite_id": 7})
+            for wrong in ({"type": mtype}, {"type": mtype, "invite_id": "7"}, {"type": mtype, "invite_id": -1}):
+                with self.subTest(wrong), self.assertRaises(MessageError):
+                    validate_client_message(wrong)
         bad = [
             {"type": "join"},
             {"type": "join", "session_id": "1"},

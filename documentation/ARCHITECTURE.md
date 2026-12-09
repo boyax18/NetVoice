@@ -21,7 +21,7 @@ The server is authoritative: it decides who is connected, who is in which sessio
 |---|---|
 | `main.py` | Command-line options, logging, startup banner with laptop IPv4 addresses, Ctrl+C shutdown |
 | `netvoice/protocol.py` | Constants, TCP framing, message validation, UDP packet encode/decode, username rules |
-| `netvoice/hub.py` | All state and rules, no I/O: registry, heartbeat timeout, group/direct sessions, speaking floor, UDP registration, validated relay, statistics |
+| `netvoice/hub.py` | All state and rules, no I/O: registry, heartbeat timeout, group/direct sessions, direct-call invitations, speaking floor, UDP registration, validated relay, statistics |
 | `netvoice/server.py` | asyncio transport: TCP accept/read (`readexactly` handles partial reads), UDP endpoint, 250 ms tick, slow-consumer protection |
 | `netvoice/simclient.py`, `sim_client.py` | Simulated client for automated tests and single-phone testing |
 
@@ -71,14 +71,14 @@ Payload 256 kbps per speaker (PCM, no compression); about 275 kbps per stream at
 
 ## Sessions and speaking permission
 
-See `protocol/README.md` §4. Groups are server channels (default General, Staff, Trainees). Direct sessions are created by tapping a person and connect immediately, like a radio private call. Each user is in at most one session. With `--floor session` (default) each session has its own speaker; with `--floor global` only one person on the server may speak at a time.
+See `protocol/README.md` §4. Groups are server channels (default General, Staff, Trainees). Direct sessions need consent: tapping a person sends an invitation (§4.3), both users stay in their current sessions, and the server opens the direct session only when the invited user accepts (never while either of them is speaking). Unanswered invitations expire after 30 s. When the call ends, the server returns each user to the group they were in before it. Each user is in at most one session and has at most one pending invitation. With `--floor session` (default) each session has its own speaker; with `--floor global` only one person on the server may speak at a time.
 
 ## Failure handling
 
 | Failure | Behavior |
 |---|---|
 | Phone loses Wi-Fi or the server stops | Client detects closure or 15 s of silence, shows "Reconnecting", retries with 1/2/4/8 s back-off, and rejoins its last group |
-| Phone disappears without closing TCP | Server times it out after 15 s, releases its floor, and closes its direct call |
+| Phone disappears without closing TCP | Server times it out after 15 s, releases its floor, closes its pending invitation, and closes its direct call (the other user returns to their previous group) |
 | Speaker holds the button too long | Server revokes after 60 s (`talk_revoked`) |
 | Malformed, spoofed, stale, or flooding packets | Rejected and counted; never forwarded |
 | App goes to the background | Disconnects (background voice is out of scope); reconnects and rejoins the last group on return. "Background" means no started activity instance: overlapping instances (e.g. a notification relaunching the task) are counted, and only the instance that currently owns the UI listener can detach it |

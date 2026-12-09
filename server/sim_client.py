@@ -8,8 +8,11 @@ Examples (repository root):
   # Join group 1 and send a 3-second 440 Hz tone to the phone
   python server\\sim_client.py --server 192.168.1.10 --name Laptop --group 1 --talk-tone 3
 
-  # Call the user "Ana" directly and listen
+  # Invite the user "Ana" to a private call (she must accept on her phone), then listen
   python server\\sim_client.py --server 192.168.1.10 --name Laptop --call Ana --listen 30
+
+  # Stay in group 1, accept the first private-call invitation (or --answer decline), then listen
+  python server\\sim_client.py --server 192.168.1.10 --name Laptop --group 1 --answer accept --listen 30
 """
 
 from __future__ import annotations
@@ -38,6 +41,49 @@ def wait_for_user(client: SimClient, name: str, timeout: float) -> int:
             if user["name"].casefold() == name.casefold() and user["id"] != client.client_id:
                 return int(user["id"])
     raise SystemExit(f"user {name!r} did not appear within {timeout:.0f}s")
+
+
+def place_call(client: SimClient, user_id: int, timeout: float) -> dict | None:
+    """Invite a user and wait for the answer. Returns the direct session, or None if it did not open."""
+    client.send({"type": "call", "user_id": user_id})
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            message = client.expect("session", lambda m: m["reason"] == "call" and m["session"], timeout=0.2)
+            return message["session"]
+        except AssertionError:
+            pass
+        for kind in ("error", "invite_closed", "invite"):
+            if not client.has(kind):
+                continue
+            message = client.expect(kind, timeout=1.0)
+            if kind == "invite":
+                print(f"invitation {message['invite_id']} sent to {message['peer_name']}, "
+                      f"waiting up to {message['timeout_ms'] / 1000:.0f} s for an answer", flush=True)
+            elif kind == "error":
+                print(f"call refused: {message['code']} ({message['message']})")
+                return None
+            elif message["reason"] != "accepted":
+                print(f"invitation {message['reason']}")
+                return None
+    print("no answer")
+    return None
+
+
+def answer_call(client: SimClient, answer: str, timeout: float) -> dict | None:
+    """Wait for an incoming invitation and accept or decline it. Returns the direct session if accepted."""
+    try:
+        invite = client.expect("invite", lambda m: m["direction"] == "incoming", timeout=timeout)
+    except AssertionError:
+        print(f"no invitation within {timeout:.0f} s")
+        return None
+    print(f"invitation {invite['invite_id']} from {invite['peer_name']}: {answer}", flush=True)
+    client.send({"type": f"call_{answer}", "invite_id": invite["invite_id"]})
+    closed = client.expect("invite_closed", lambda m: m["invite_id"] == invite["invite_id"], timeout=5)
+    print(f"invitation {closed['reason']}")
+    if closed["reason"] != "accepted":
+        return None
+    return client.expect("session", lambda m: m["reason"] == "call" and m["session"], timeout=5)["session"]
 
 
 def summarize(packets: list) -> tuple[bytes, list[str]]:
@@ -76,7 +122,10 @@ def main(argv: list[str] | None = None) -> int:
     target = parser.add_mutually_exclusive_group()
     target.add_argument("--group", type=int, help="group session id to join")
     target.add_argument("--call", help="username to call directly")
-    parser.add_argument("--wait", type=float, default=60.0, help="seconds to wait for --call user to connect")
+    parser.add_argument("--wait", type=float, default=60.0,
+                        help="seconds to wait for the --call user to connect and answer, or for an invitation with --answer")
+    parser.add_argument("--answer", choices=("accept", "decline"),
+                        help="answer the first incoming private-call invitation (use with --group)")
     parser.add_argument("--talk-tone", type=float, default=0.0, help="send a 440 Hz tone for this many seconds")
     parser.add_argument("--repeat", type=int, default=1, help="number of tone bursts")
     parser.add_argument("--listen", type=float, default=0.0, help="seconds to receive audio")
@@ -100,10 +149,17 @@ def main(argv: list[str] | None = None) -> int:
         print(f"joined group session {session_id}")
     elif args.call:
         user_id = wait_for_user(client, args.call, args.wait)
-        client.send({"type": "call", "user_id": user_id})
-        message = client.expect("session", lambda m: m["reason"] == "call" and m["session"], timeout=5)
-        session_id = message["session"]["id"]
-        print(f"direct session {session_id}: {message['session']['name']}")
+        session = place_call(client, user_id, args.wait)
+        if session is None:
+            client.close()
+            return 1
+        session_id = session["id"]
+        print(f"direct session {session_id}: {session['name']}")
+    if args.answer:
+        session = answer_call(client, args.answer, args.wait)
+        if session is not None:
+            session_id = session["id"]
+            print(f"direct session {session_id}: {session['name']}")
 
     if args.talk_tone > 0 and session_id is not None:
         for index in range(args.repeat):
