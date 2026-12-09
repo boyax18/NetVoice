@@ -281,7 +281,7 @@ class MainActivity : Activity() {
         root.addView(groupList.margins(top = 8))
 
         root.addView(label("People", 18f, Palette.TEXT, bold = true).margins(top = 20))
-        root.addView(label("Tap a person to invite them to a private (one-to-one) call. It starts when they accept.",
+        root.addView(label("Call someone who is idle, or invite someone who is in a channel.",
             13f, Palette.MUTED))
         userList = vertical()
         root.addView(userList.margins(top = 8))
@@ -563,7 +563,7 @@ class MainActivity : Activity() {
                 inviting -> "Invites you to a private call"
                 group != null -> "In ${group.name}"
                 user.sessionId != null -> "In a private call"
-                else -> "Available"
+                else -> "Idle · online"
             }
             val accent = when {
                 user.speaking -> Palette.RED
@@ -576,7 +576,11 @@ class MainActivity : Activity() {
                     if (inMyCall) showScreen(Screen.TALK) else client.call(user.id)
                 }.apply {
                     contentDescription = "${user.name}, $detail. " +
-                        if (inMyCall) "Tap to open the call." else "Tap to invite to a private call."
+                        when {
+                            inMyCall -> "Tap to open the call."
+                            group != null -> "Tap to invite to a private call."
+                            else -> "Tap to call."
+                        }
                 }.margins(bottom = 8),
             )
         }

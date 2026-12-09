@@ -24,16 +24,16 @@ If the laptop's IP changes, replace the saved **Server IP address** with the cur
 After connecting you see two lists:
 
 - **Group channels** — tap a group (for example *General*, *Staff*, *Trainees*) to join it. Everyone in the group hears whoever is speaking.
-- **People** — tap a person to **invite** them to a **private call**. Only the two of you hear each other once it starts.
+- **People** — tap a person to request a **private call**. A call to someone marked **Idle · online** starts immediately when your channel is clear. Someone in a channel receives an invitation.
   - While the invitation is pending, a banner shows **Calling … — Cancel invitation**. You both stay in your groups and keep hearing them.
   - The invited person sees **… invites you to a private call** with **Accept** and **Decline** (the phone vibrates).
-  - The call starts only when they tap **Accept**. An unanswered invitation expires after 30 s.
-  - You cannot invite someone who is speaking, already in a private call, or answering another invitation.
-  - When either of you taps **End private call**, both of you return to the group you were in before the call.
+  - The invited person taps **Accept** to start the call or **Decline** to stay put. An unanswered invitation expires after 30 s. Tapping the caller's name brings the invitation back.
+  - Wait until both affected channels are clear before starting a call. Someone who is speaking, in a private call, or handling another invitation is busy.
+  - After the speaker releases PTT, either person can tap **End private call**. Each person returns to their previous channel or to the lobby if they were idle.
 
-Status labels: *Available*, *In General*, *In a private call*, *Speaking*, *Invitation sent · waiting for an answer*, *Invites you to a private call*. A red dot means someone is speaking; an amber dot marks a pending invitation.
+You can stay online in the lobby without joining a channel. You still appear in **People** and can start or receive private calls. A red dot means someone is speaking, and an amber dot marks a pending invitation.
 
-You can be in one group or one private call at a time. Choosing another group moves you there. To invite someone else, end your private call first.
+You can be in one group or one private call at a time. End your private call before joining a group or calling someone else.
 
 ## 3. Talk
 
@@ -48,7 +48,7 @@ Incoming voice plays from the loudspeaker. Use the phone's **volume buttons** to
 
 ## 4. Leave or disconnect
 
-- **Leave channel** returns you to the lists. **End private call** returns both of you to your previous groups.
+- **Leave channel** returns you to the lobby, where you stay online. **End private call** restores each person's previous channel or lobby state.
 - **◀ Channels** shows the lists without leaving your channel.
 - **Disconnect** signs you out.
 
@@ -64,7 +64,7 @@ Incoming voice plays from the loudspeaker. Use the phone's **volume buttons** to
 | Microphone permission denied | You can listen but not talk; allow the microphone in Settings |
 | X declined the private call / X did not answer | Your invitation ended; you are still in your group |
 | You missed a private call invitation from X | An invitation expired after 30 s without an answer |
-| X is speaking; try again when they finish | Accept was refused so nobody is cut off mid-sentence; the invitation stays open, so tap **Accept** again |
+| X is speaking; try again when they finish | Wait for the current speaker to finish, then retry your request. Any pending invitation stays open |
 | Answer or cancel the current private call invitation first | Only one invitation at a time |
 | Private call ended · back in General | The call ended and you returned to your previous group |
 

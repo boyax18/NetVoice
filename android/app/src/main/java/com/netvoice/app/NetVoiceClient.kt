@@ -116,7 +116,7 @@ class NetVoiceClient private constructor(private val context: Context) {
     fun connect(host: String, username: String) = handler.post { doConnect(host, username, resume = false) }
     fun disconnect() = handler.post { userDisconnect() }
     fun joinGroup(id: Long) = handler.post { send(JSONObject().put("type", "join").put("session_id", id)) }
-    /** Invites a user to a private call; the call opens only when they accept (server-enforced). */
+    /** Requests a private call. The server decides whether the receiver needs to accept. */
     fun call(userId: Long) = handler.post { send(JSONObject().put("type", "call").put("user_id", userId)) }
     fun acceptInvite() = handler.post { answerInvite("call_accept", incoming = true) }
     fun declineInvite() = handler.post { answerInvite("call_decline", incoming = true) }
@@ -440,9 +440,13 @@ class NetVoiceClient private constructor(private val context: Context) {
             stopTalking(sendRelease = false) // leaving a session releases the floor on the server
             activeSessionId = session?.id ?: -1
             jitter.reset()
-            // A direct call keeps the group it interrupted: the server returns us there when the call ends,
-            // and a reconnection during the call rejoins it (direct sessions are not restored).
-            if (session?.kind == "group") lastGroupId = session.id else if (session == null) lastGroupId = null
+            // Remember the actual group preceding this call, including a call received in the lobby
+            // before an automatic group rejoin reaches the server.
+            lastGroupId = when (session?.kind) {
+                "group" -> session.id
+                "direct" -> old?.takeIf { it.kind == "group" }?.id
+                else -> null
+            }
             notice = when {
                 session == null && reason == "call_ended" -> "Private call ended"
                 session != null && reason == "call_ended" -> "Private call ended · back in ${session.name}"
@@ -464,7 +468,7 @@ class NetVoiceClient private constructor(private val context: Context) {
             "server_full" -> "The server is full."
             "unknown_user" -> "That user is no longer connected."
             "peer_busy" -> sentence(m.optString("message", "That user is busy"))
-            "already_in_call" -> "End your private call before inviting someone else."
+            "already_in_call" -> "End your private call first."
             "invite_pending" -> "Answer or cancel the current private call invitation first."
             "unknown_invite" -> "That private call invitation is no longer available."
             "speaking" -> sentence(m.optString("message", "Someone is speaking"))
@@ -672,5 +676,5 @@ private fun hexToBytes(hex: String): ByteArray = ByteArray(hex.length / 2) {
 
 /** Version string without depending on generated BuildConfig. */
 internal object BuildConfigInfo {
-    const val VERSION = "1.2.1"
+    const val VERSION = "1.2.2"
 }

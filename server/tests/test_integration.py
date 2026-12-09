@@ -158,6 +158,33 @@ class IntegrationTests(unittest.TestCase):
         self.assertIsNone(a.recv_audio(0.2))
         self.assertIsNone(d.recv_audio(0.2))
 
+    def test_online_lobby_client_can_take_an_immediate_private_call(self) -> None:
+        a = self.client("Ana")
+        b = self.client("Ben", udp=False)
+        a.join(1)
+        roster = a.expect("roster", lambda m: any(u["id"] == b.client_id for u in m["users"]))
+        self.assertIsNone(next(u for u in roster["users"] if u["id"] == b.client_id)["session_id"])
+        b.send({"type": "ping", "t": 7})
+        self.assertEqual(b.expect("pong")["t"], 7)
+        self.assertTrue(b.register_udp())
+        a.send({"type": "call", "user_id": b.client_id})
+        direct = a.expect("session", lambda m: m["reason"] == "call")["session"]
+        self.assertEqual(b.expect("session", lambda m: m["reason"] == "call")["session"], direct)
+        self.assertFalse(a.has("invite"))
+        self.assertFalse(b.has("invite"))
+        grant = a.request_talk(direct["id"])
+        self.assertEqual(grant["type"], "talk_granted")
+        a.send_audio(direct["id"], grant["burst_id"], 0)
+        packet = b.recv_audio()
+        self.assertIsNotNone(packet)
+        self.assertEqual(packet.client_id, a.client_id)
+        a.send({"type": "talk_release", "session_id": direct["id"], "burst_id": grant["burst_id"]})
+        a.send({"type": "leave"})
+        self.assertEqual(a.expect("session", lambda m: m["reason"] == "call_ended")["session"]["id"], 1)
+        self.assertIsNone(b.expect("session", lambda m: m["reason"] == "call_ended")["session"])
+        b.send({"type": "ping", "t": 8})
+        self.assertEqual(b.expect("pong")["t"], 8)
+
     def test_direct_audio_isolated_from_group(self) -> None:
         a, b, c = (self.client(n) for n in ("Ana", "Ben", "Cy"))
         for x in (a, b, c):

@@ -72,7 +72,7 @@ Payload 256 kbps per speaker (PCM, no compression); about 275 kbps per stream at
 
 ## Sessions and speaking permission
 
-See `protocol/README.md` §4. Groups are server channels (default General, Staff, Trainees). Direct sessions need consent: tapping a person sends an invitation (§4.3), both users stay in their current sessions, and the server opens the direct session only when the invited user accepts (never while either of them is speaking). Unanswered invitations expire after 30 s. When the call ends, the server returns each user to the group they were in before it. Each user is in at most one session and has at most one pending invitation. With `--floor session` (default) each session has its own speaker; with `--floor global` only one person on the server may speak at a time.
+See `protocol/README.md` §4. Groups are server channels (default General, Staff, Trainees). Connected users can stay idle in the lobby. The server opens a direct session immediately for an idle receiver if the caller's channel is clear. A receiver in a group gets an invitation and can accept or decline. The server defers session changes while an affected group has an active speaker. Unanswered invitations expire after 30 s. Ending a private call restores each connected user's previous group or lobby state. Each user can be in one session and have one pending invitation. With `--floor session` (default) each session has its own speaker. With `--floor global` only one person on the server may speak at a time.
 
 ## Failure handling
 

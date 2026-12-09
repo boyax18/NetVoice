@@ -322,6 +322,23 @@ class SessionTests(unittest.TestCase):
         self.h = HubHarness()
         self.a, self.b, self.c, self.d = (self.h.connect(n) for n in ("Ana", "Ben", "Cy", "Dee"))
 
+    def test_heartbeats_keep_a_lobby_user_online_without_channel_membership(self) -> None:
+        h = HubHarness()
+        idle = h.connect("Idle", udp=False)
+        member = h.connect("Member")
+        h.frame(member, type="join", session_id=1)
+        for ping in range(1, 10):
+            h.now += 5
+            for client in (idle, member):
+                h.frame(client, type="ping", t=ping)
+            h.hub.tick()
+        self.assertEqual(h.last(idle, "pong")["t"], 9)
+        self.assertTrue(idle.open)
+        self.assertIsNone(idle.session)
+        self.assertIn({"id": idle.id, "name": idle.name, "session_id": None, "speaking": False},
+                      h.last(member, "roster")["users"])
+        self.assertTrue(all(idle.id not in session.members for session in h.hub.sessions.values()))
+
     def test_group_join_switch_and_leave(self) -> None:
         self.h.frame(self.a, type="join", session_id=1)
         msg = self.h.last(self.a, "session")
@@ -372,7 +389,7 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(self.h.audio_recipients(), [self.b.udp_addr])
 
     def test_direct_session_end_returns_both_users_to_their_previous_groups(self) -> None:
-        for action in ("leave_caller", "leave_callee", "join", "drop"):
+        for action in ("leave_caller", "leave_callee", "drop"):
             with self.subTest(action):
                 self.h.frame(self.a, type="join", session_id=1)
                 self.h.frame(self.b, type="join", session_id=2)
@@ -382,8 +399,6 @@ class SessionTests(unittest.TestCase):
                     self.h.frame(self.a, type="leave")
                 elif action == "leave_callee":
                     self.h.frame(self.b, type="leave")
-                elif action == "join":
-                    self.h.frame(self.b, type="join", session_id=3)
                 else:
                     self.h.hub.drop(self.b)
                 self.assertNotIn(sid, self.h.hub.sessions)
@@ -392,10 +407,10 @@ class SessionTests(unittest.TestCase):
                 self.assertIs(self.a.session, self.h.hub.sessions[1])
                 if action == "drop":
                     self.assertNotIn(self.b.id, self.h.hub.sessions[2].members)
-                    break
+                    self.assertIsNone(self.b.return_group)
+                    continue
                 end_b = self.h.last(self.b, "session")
-                expected = ("joined", 3) if action == "join" else ("call_ended", 2)
-                self.assertEqual((end_b["reason"], end_b["session"]["id"]), expected)
+                self.assertEqual((end_b["reason"], end_b["session"]["id"]), ("call_ended", 2))
                 self.assertIsNone(self.a.return_group)
                 self.assertIsNone(self.b.return_group)
 
@@ -406,6 +421,62 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(self.h.last(self.a, "session"), {"type": "session", "reason": "call_ended", "session": None})
         self.assertIsNone(self.a.session)
         self.assertEqual(self.b.session.id, 2)
+
+    def test_call_to_idle_peer_opens_immediately_and_restores_both_states(self) -> None:
+        self.h.frame(self.a, type="join", session_id=1)
+        self.h.clear()
+        self.h.frame(self.a, type="call", user_id=self.b.id)
+        direct = self.a.session
+        self.assertEqual(direct.kind, "direct")
+        self.assertIs(self.b.session, direct)
+        self.assertEqual(self.h.last(self.b, "session")["reason"], "call")
+        self.assertEqual(self.h.messages(self.a, "invite") + self.h.messages(self.b, "invite"), [])
+        self.assertEqual(self.h.hub.invitations, {})
+        self.assertNotIn(self.a.id, self.h.hub.sessions[1].members)
+        self.h.frame(self.c, type="call", user_id=self.b.id)
+        self.assertEqual(self.h.last(self.c, "error")["code"], "peer_busy")
+        self.h.frame(self.b, type="join", session_id=2)
+        self.assertEqual(self.h.last(self.b, "error")["code"], "already_in_call")
+        self.assertIs(self.b.session, direct)
+        self.assertNotIn(self.b.id, self.h.hub.sessions[2].members)
+        self.h.frame(self.b, type="leave")
+        self.assertIs(self.a.session, self.h.hub.sessions[1])
+        self.assertIsNone(self.b.session)
+        self.assertTrue(self.b.open)
+        self.assertNotIn(direct.id, self.h.hub.sessions)
+
+    def test_call_to_idle_user_waits_for_the_callers_channel_to_clear(self) -> None:
+        for member in (self.a, self.c):
+            self.h.frame(member, type="join", session_id=1)
+        for speaker in (self.a, self.c):
+            with self.subTest(speaker=speaker.name):
+                self.h.frame(speaker, type="talk_request", session_id=1)
+                grant = self.h.last(speaker, "talk_granted")
+                self.h.frame(self.a, type="call", user_id=self.b.id)
+                self.assertEqual(self.h.last(self.a, "error")["code"], "speaking")
+                self.assertIs(self.a.session.speaker, speaker)
+                self.assertIsNone(self.b.session)
+                self.h.frame(speaker, type="talk_release", session_id=1, burst_id=grant["burst_id"])
+        self.h.frame(self.a, type="call", user_id=self.b.id)
+        self.assertEqual(self.a.session.kind, "direct")
+        self.assertIs(self.b.session, self.a.session)
+
+    def test_end_private_call_waits_for_the_active_burst(self) -> None:
+        sid = self.h.open_call(self.a, self.b)
+        self.h.frame(self.a, type="talk_request", session_id=sid)
+        burst = self.h.last(self.a, "talk_granted")["burst_id"]
+        for client in (self.a, self.b):
+            self.h.frame(client, type="leave")
+            self.assertEqual(self.h.last(client, "error")["code"], "speaking")
+        self.assertIs(self.h.hub.sessions[sid].speaker, self.a)
+        self.h.clear()
+        self.h.audio(self.a, sid, burst, 0)
+        self.assertEqual(self.h.audio_recipients(), [self.b.udp_addr])
+        self.h.frame(self.a, type="talk_release", session_id=sid, burst_id=burst)
+        self.h.frame(self.b, type="leave")
+        self.assertIsNone(self.a.session)
+        self.assertIsNone(self.b.session)
+        self.assertNotIn(sid, self.h.hub.sessions)
 
     def test_group_audio_resumes_after_returning(self) -> None:
         for client in (self.a, self.b, self.c):
@@ -567,18 +638,21 @@ class InvitationTests(unittest.TestCase):
         self.assertEqual(self.h.messages(self.b, "invite"), [])
         self.assertEqual(sorted(self.h.hub.sessions[sid].members), sorted([self.b.id, self.c.id]))
 
-    def test_accept_refused_while_either_user_speaks(self) -> None:
+    def test_accept_refused_while_either_channel_has_an_active_speaker(self) -> None:
+        self.h.frame(self.b, type="join", session_id=2)
+        self.h.frame(self.d, type="join", session_id=2)
         invite_id = self.h.invite(self.a, self.b)
-        for speaker in (self.a, self.b):
+        for speaker in (self.a, self.b, self.c, self.d):
             with self.subTest(speaker.name):
-                self.h.frame(speaker, type="talk_request", session_id=1)
+                session = speaker.session
+                self.h.frame(speaker, type="talk_request", session_id=session.id)
                 burst = self.h.last(speaker, "talk_granted")["burst_id"]
                 self.h.frame(self.b, type="call_accept", invite_id=invite_id)
                 self.assertEqual(self.h.last(self.b, "error")["code"], "speaking")
-                self.assertIs(self.h.hub.sessions[1].speaker, speaker)  # not interrupted
+                self.assertIs(session.speaker, speaker)
                 self.assertIn(invite_id, self.h.hub.invitations)
-                self.assert_in_general(self.a, self.b)
-                self.h.frame(speaker, type="talk_release", session_id=1, burst_id=burst)
+                self.assertEqual((self.a.session.id, self.b.session.id), (1, 2))
+                self.h.frame(speaker, type="talk_release", session_id=session.id, burst_id=burst)
         self.h.frame(self.b, type="call_accept", invite_id=invite_id)
         self.assertEqual(self.a.session.kind, "direct")
 
@@ -598,14 +672,29 @@ class InvitationTests(unittest.TestCase):
         self.assertEqual(self.h.last(self.a, "invite")["invite_id"], invite_id)
         self.assertEqual(list(self.h.hub.invitations), [invite_id])
 
-    def test_crossed_invitations_open_one_call(self) -> None:
+    def test_crossed_invitation_requires_explicit_accept(self) -> None:
         invite_id = self.h.invite(self.a, self.b)
-        self.h.frame(self.b, type="call", user_id=self.a.id)  # Ben calls Ana at the same moment
+        self.h.frame(self.b, type="call", user_id=self.a.id)
+        self.assertEqual(self.h.last(self.b, "invite")["invite_id"], invite_id)
+        self.assert_in_general(self.a, self.b)
+        self.assertEqual(list(self.h.hub.invitations), [invite_id])
+        self.h.frame(self.b, type="call_accept", invite_id=invite_id)
         self.assertEqual(self.closed(self.a)["reason"], "accepted")
         self.assertEqual(self.closed(self.b)["invite_id"], invite_id)
         self.assertIs(self.a.session, self.b.session)
         self.assertEqual(self.a.session.kind, "direct")
         self.assertEqual(self.h.hub.stats["direct_sessions"], 1)
+
+    def test_existing_invitation_survives_a_move_to_the_lobby(self) -> None:
+        invite_id = self.h.invite(self.a, self.b)
+        self.h.frame(self.b, type="leave")
+        self.h.frame(self.a, type="call", user_id=self.b.id)
+        self.assertIsNone(self.b.session)
+        self.assertEqual(self.h.last(self.a, "invite")["invite_id"], invite_id)
+        self.h.frame(self.b, type="call_decline", invite_id=invite_id)
+        self.assertEqual(self.closed(self.a)["reason"], "declined")
+        self.h.frame(self.a, type="call", user_id=self.b.id)
+        self.assertEqual(self.b.session.kind, "direct")
 
     def test_disconnect_closes_pending_invitation(self) -> None:
         for leaver in ("caller", "callee"):

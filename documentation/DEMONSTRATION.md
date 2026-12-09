@@ -28,10 +28,11 @@ Use this procedure for the final demonstration (FIN-03). Record each step's actu
 | 3 | A holds PTT and speaks; then B holds and replies | The listener hears clear speech; both screens show the current speaker |
 | 4 | A and B press PTT at the same moment | Only one is granted; the other shows "… is speaking" |
 | 5 | (3 phones) C joins General; A speaks | B and C both hear A |
-| 6 | A taps C in **People**; C taps **Decline** | A sees "C declined"; A and C stay in General throughout |
-| 6a | A taps C again; C taps **Accept** | Until C accepts, A and C still hear General. Then A and C enter a private call and B no longer hears A |
-| 6b | A taps **End private call** | A and C both return to General and hear B again |
-| 7 | (4 phones) B and D join **Staff** while A↔C talk | Both sessions can speak at the same time; no cross-talk |
+| 6 | With A in General, B leaves the channel and stays online. A taps B after the floor clears | B appears as **Idle · online** and enters the private call immediately. After the call ends, A returns to General and B returns to the lobby |
+| 6a | A and B are in General again. A taps B in **People** and B taps **Decline** | A sees "B declined". Both stay in General |
+| 6b | A taps B again and B taps **Accept** after the floor clears | Until B accepts, both stay in General. Then A and B enter a private call and a third phone in General hears no private audio |
+| 6c | A taps **End private call** after the floor clears | A and B both return to General |
+| 7 | (4 phones) B and D join **Staff**; A and C start a private call | Both sessions can speak at the same time; no cross-talk |
 | 8 | A holds PTT and closes the app or turns off Wi-Fi | Others see the speaker cleared within 15 s; they can talk again |
 | 9 | Stop the test server (Ctrl+C), wait, start it again | Phones show the connection form during retries. If the IP is unchanged, they reconnect and rejoin their group. If the IP changed, enter the current address from the server console |
 | 10 | In Wireshark, show TCP 6000 JSON control frames and UDP 6001 voice datagrams (660 bytes, ~50/s per speaker) | Control and voice traffic visible on the local network only |

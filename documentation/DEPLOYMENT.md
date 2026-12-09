@@ -45,7 +45,7 @@ Stop the server with **Ctrl+C**. Connected phones return to the connection form 
 
 ## 3. Install the app
 
-The APK is `release/NetVoice.apk` (versionCode 6, versionName 1.2.1). Update **every** phone for the Wi-Fi reliability fixes. Version 1.0.0 (versionCode 3 or lower) still uses TCP 5000, and apps before 1.2.0 cannot see or answer invitations. Check the APK against `release/SHA256SUMS.txt` before copying it:
+The APK is `release/NetVoice.apk` (versionCode 7, versionName 1.2.2). Use it with server 1.2.2 for the current private-call behavior. Version 1.0.0 (versionCode 3 or lower) still uses TCP 5000, and apps before 1.2.0 cannot see or answer invitations. Check the APK against `release/SHA256SUMS.txt` before copying it:
 
 ```powershell
 Get-FileHash release\NetVoice.apk -Algorithm SHA256

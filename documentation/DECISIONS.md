@@ -78,7 +78,7 @@ ENV-03 ended at project initialization. Later tasks were authorized on 2026-12-0
 
 ## Direct-call invitations (2026-12-09)
 
-Owner request after multi-phone testing: starting a one-to-one call pulled the selected user out of General without their consent.
+Historical 1.2.0 behavior. The owner requested invitations after multi-phone testing showed that a one-to-one call pulled the selected user out of General. The 1.2.2 revision below supersedes the call-start, reciprocal-call, and group-switch rules.
 
 | Decision | Rationale |
 |---|---|
@@ -103,3 +103,13 @@ Owner request after multi-phone testing: starting a one-to-one call pulled the s
 | App version 1.2.1 (versionCode 6), same signing certificate and protocol version | Supports an in-place update for installations signed with the repository's existing debug certificate. Control remains on TCP 6000 and the server's default voice port remains UDP 6001. |
 
 [Windows adapter flags](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/ns-netioapi-mib_if_row2), [Windows unicast addresses](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/nf-netioapi-getunicastipaddresstable), [Android network callbacks](https://developer.android.com/reference/android/net/ConnectivityManager.NetworkCallback).
+
+## Private-call routing (1.2.2, 2026-12-09)
+
+| Decision | Rationale |
+|---|---|
+| A new call opens immediately for an idle receiver and sends an invitation to a receiver in a group | The server already tracks an online lobby user with no session. The receiver stays in their group until explicitly accepting. |
+| An existing invitation keeps its acceptance requirement after a group change or reciprocal call | Leaving a group or tapping a name cannot implicitly accept an invitation. Decline or cancel it before making a new request. |
+| Block a private-call transition while either affected group has an active speaker. Block voluntary call termination while the direct floor is held | Both participants can finish hearing the current transmission. Disconnects still clean up immediately. |
+| Require the private call to end before joining another group | The server can restore both previous states on a normal call end and enforces one session per user. Android remembers the actual preceding group for automatic reconnect. |
+| Keep protocol version 1 and the existing signing certificate. Advance the server and app to 1.2.2 (versionCode 7) | Existing control messages express both paths. Port 6000 TCP and port 6001 UDP remain the defaults. |

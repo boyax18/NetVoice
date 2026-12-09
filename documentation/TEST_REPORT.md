@@ -2,6 +2,16 @@
 
 Evidence labels: **[auto]** automated/simulated clients, **[1-phone]** one physical phone, **[N-phone]** several physical phones, **[owner]** owner-supplied.
 
+## Private-call routing (1.2.2, baseline e81e0d7, 2026-12-09)
+
+| Check | Command or method | Agent result |
+|---|---|---|
+| Server regression | Bundled CPython, `-m unittest discover -s server/tests` | **84 passed**. Includes 45 simulated seconds of lobby heartbeats without membership, real TCP/UDP registration and private voice with an idle receiver, explicit acceptance for channel members, decline/cancel/expiry, no reciprocal auto-accept, and restoration of the previous channel or lobby. Active group bursts block a private call from starting. An active private burst blocks voluntary call end. A group join while in a private call is refused. |
+| Android regression and release build | Cached Gradle 9.3.1, `gradle.bat --gradle-user-home .gradle/netvoice-reliability :app:testDebugUnitTest :app:assembleRelease --offline --no-daemon -Pkotlin.compiler.execution.strategy=in-process` from `android/` | **25 JVM tests passed**, including the invitation, networking, protocol and jitter-buffer suites. Release build succeeded. |
+| APK verification | Build Tools 36.0.0 `apksigner.bat verify --print-certs --verbose` on both APKs and `aapt2.exe dump badging` on the new APK | Both APKs passed v2 verification with the same certificate (`60afc201…d167`). Package `com.netvoice.app`, version 1.2.2, versionCode 7. Checksum recorded in `release/SHA256SUMS.txt`. |
+
+`adb devices -l` listed no physical devices. The 1.2.2 setup and UI have no new physical verification. No firewall or network configurations were changed.
+
 ## Networking reliability (1.2.1, baseline d6f59a1, 2026-12-09)
 
 | Check | Command / method | Agent result |

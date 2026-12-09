@@ -74,8 +74,11 @@ class HubHarness:
         return invite["invite_id"]
 
     def open_call(self, caller: Client, callee: Client) -> int:
-        """Invite and accept; returns the direct session id."""
-        self.frame(callee, type="call_accept", invite_id=self.invite(caller, callee))
+        """Open a direct session, accepting an invitation if the callee is in a group."""
+        if callee.session is None:
+            self.frame(caller, type="call", user_id=callee.id)
+        else:
+            self.frame(callee, type="call_accept", invite_id=self.invite(caller, callee))
         assert caller.session is not None and caller.session.kind == "direct", "call not opened"
         return caller.session.id
 

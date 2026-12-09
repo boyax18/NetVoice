@@ -6,6 +6,8 @@ Evidence labels: **[auto]** automated tests with simulated clients, **[1-phone]*
 
 Change history: on 2026-12-09 the owner authorized replacing MON-01 … MON-04 (wireless monitoring, now excluded) with SES-01 … SES-04 and redefining UI-03 from "Network monitoring panel" to "Communication selection interface". The original monitoring tasks were never started. On 2026-12-09 the owner also required consent-based direct-call invitations (after multi-phone testing showed that a one-to-one call pulled the selected user out of General); SES-01, SES-04 and UI-03 acceptance criteria were updated accordingly, without changing any task ID.
 
+For 1.2.2, the owner limited the acceptance requirement to receivers already in a channel and required restoration of both users' previous states.
+
 | Phase | Task ID | Task | Implementation | Verification |
 |---|---|---|---|---|
 | 0 — Environment and initialization | ENV-01 | Environment verification | Complete: evidence recorded | Verified: owner results recorded; Python, Git, Java, Windows, and current Wi-Fi independently rechecked |
@@ -24,20 +26,20 @@ Change history: on 2026-12-09 the owner authorized replacing MON-01 … MON-04 (
 | 3 — Walkie-talkie functionality | PTT-02 | Speaking permissions and timeouts | Complete | Verified [auto]: contention (5 clients → 1 grant), idempotent grant, stale release, 60 s timeout revoke, speaker disconnect release, global mode |
 | 3 — Walkie-talkie functionality | PTT-03 | Connected users and speaker status | Complete | Verified [auto]+[1-phone]+[owner]: roster/session snapshots; phone shows members, "Laptop is speaking", BUSY state and channel-clear state |
 | 3 — Walkie-talkie functionality | PTT-04 | Jitter buffering and packet handling | Complete | Verified [auto]: 10 JVM tests (prebuffer, reorder, loss concealment, stall skip, duplicate/late, stale burst, reset, capacity/latency bound); server replay window tests |
-| 4 — Communication sessions | SES-01 | Direct communication session management | Complete: consent-based invitations (server-enforced accept/decline/cancel, 30 s expiry, busy/speaker protection, crossed invitations, disconnect handling) | Partially verified [auto]: 16 hub tests, real-socket integration test, live CLI and 10/10 scripted live checks; direct audio reaches only the peer. Invitation flow on physical phones pending (1.2.0 not yet installed by the agent) |
+| 4 — Communication sessions | SES-01 | Direct communication session management | Complete: immediate calls to idle users, explicit acceptance for users in channels, busy and speaker protection | Partially verified [auto]: tests cover both call paths, decline/cancel/expiry, reciprocal requests, active audio, and private relay. 1.2.2 physical verification pending |
 | 4 — Communication sessions | SES-02 | Group communication session management | Complete | Verified [auto]+[1-phone]+[N-phone, server-side]+[owner]: one speaker → multiple simulated listeners over real sockets; in the owner's session, 67 ten-second windows had every General frame forwarded to ≥ 2 phones, up to 4 listeners per frame with 5 phones connected (12:45:32) |
 | 4 — Communication sessions | SES-03 | Speaking permission and independent session management | Complete | Verified [auto]: two sessions speak concurrently with isolated recipients; `--floor global` denies with `global_busy` |
-| 4 — Communication sessions | SES-04 | Session isolation and cleanup | Complete: direct calls now return both users to their previous group | Verified [auto]: switching/leaving releases floor, no old-session forwarding, stale-burst packets rejected; call end (leave, peer leave, peer switch, peer disconnect) returns users to their previous group or the lobby, and group audio resumes |
+| 4 — Communication sessions | SES-04 | Session isolation and cleanup | Complete: server enforces exclusive membership and restores previous group or lobby | Verified [auto]: group join during a private call is refused, call end restores both online users, peer disconnect restores the remaining user, stale audio is rejected, and group audio resumes |
 | 5 — Mobile interface | UI-01 | Connection screen | Complete | Verified [1-phone]: used to connect; username/IP validation messages; Wi-Fi address line; permission prompts |
 | 5 — Mobile interface | UI-02 | Push-to-talk communication screen | Complete | Verified [1-phone]+[owner]: session name, members, speaker, HOLD TO TALK / BUSY states, notices, leave |
-| 5 — Mobile interface | UI-03 | Communication selection interface | Complete: People taps now send invitations; invitation banner (Accept/Decline, Cancel) on both screens | Partially verified [1-phone]+[auto]: group and People lists verified on the A17 (1.0.0); invitation UI builds and its message handling passes JVM tests, but has not been used on a phone |
+| 5 — Mobile interface | UI-03 | Communication selection interface | Complete: People identifies idle users and keeps the Accept/Decline/Cancel banner for invitations | Partially verified [1-phone]+[auto]: group and People lists verified on the A17 (1.0.0); 1.2.2 builds and its invitation message handling passes JVM tests. Physical call-flow verification pending |
 | 6 — Integration testing | TST-01 | Physical phone-to-phone communication | Complete: owner-run session with up to 5 phones | Verified [owner]+[N-phone, server-side]: owner reports successful communication across multiple Android devices; 42 connections from 5 client names on TCP 6000, 44 direct calls and group traffic in both directions (server log) |
 | 6 — Integration testing | TST-02 | Offline operation | Complete: owner disconnected the internet; agent analysed the logs | Verified [1-phone] (A17 instrumented): during a ≈52 s outage confirmed by Android's failing internet validation, with no cellular service, NetVoice stayed connected and 139/139 voice frames were relayed over the LAN to the other phone. No capture of the window; receiving-phone playback not instrumented |
 | 6 — Integration testing | TST-03 | Simultaneous speaking attempts | Complete: owner multi-phone session | Verified [auto]+[1-phone]+[N-phone, server-side]: contention tests; 802 `busy` denials between physical phones (no simulated clients were connected) with one speaker per session; 44 grants while another session was speaking (independent sessions) |
 | 6 — Integration testing | TST-04 | Packet loss and connection failures | Complete: test performed | Verified [auto]+[1-phone]: loss/invalid/replayed packet tests; phone explicit disconnect/reconnect, server restart with automatic rejoin, background/foreground resume. Wi-Fi loss/roaming not tested |
 | 6 — Integration testing | TST-05 | Wireshark analysis | Complete: 597 s TShark capture analysed | Verified [1-phone]: TCP 5000 length-prefixed JSON and UDP 5001 voice datagrams (former default ports) decoded (0 malformed), 50 pps, no loss on the LAN, one 3.2 s Wi-Fi stall recovered by TCP |
-| 6 — Integration testing | TST-06 | Critical defect remediation | Complete: earlier consent and single-phone fixes plus live IPv4 reporting, Wi-Fi socket binding, reconnect editing and replay handling | Partially verified: Python 78 and Android JVM 25 pass. Earlier single-phone fixes rechecked on A17. Invitations and Wi-Fi transitions still need physical checks with 1.2.1 |
-| 7 — Finalization | FIN-01 | Final APK compilation | Complete: `release/NetVoice.apk` rebuilt as versionCode 6 / 1.2.1 | Partially verified [auto]: `apksigner verify` (v2, same local debug certificate), metadata checked, SHA-256 recorded. No physical installation of 1.2.1 was performed |
+| 6 — Integration testing | TST-06 | Critical defect remediation | Complete: earlier networking and single-phone fixes plus the revised private-call behavior | Partially verified: Python 84 and Android JVM 25 pass. Earlier single-phone fixes rechecked on A17. Call flow and Wi-Fi transitions still need physical checks with 1.2.2 |
+| 7 — Finalization | FIN-01 | Final APK compilation | Complete: `release/NetVoice.apk` rebuilt as versionCode 7 / 1.2.2 | Partially verified [auto]: `apksigner verify` (v2, same local debug certificate), metadata checked, SHA-256 recorded. Physical installation of 1.2.2 pending |
 | 7 — Finalization | FIN-02 | Technical documentation | In progress: deployment and user documentation cover offline, routed and isolated networks, current IPv4 display, connection recovery and approved network use | Not verified: final pass after physical invitation and networking checks |
 | 7 — Finalization | FIN-03 | Final demonstration | Not started | Not started |
 
@@ -58,13 +60,13 @@ Change history: on 2026-12-09 the owner authorized replacing MON-01 … MON-04 (
 | PTT-02 | One speaker per session, grant/deny/timeout, disconnect releases | [auto] contention, timeout, speaker-disconnect tests |
 | PTT-03 | Roster and current speaker shown | [auto] roster/session messages; [1-phone] UI shows them |
 | PTT-04 | Bounded jitter buffer, loss concealment, reordering, stale-burst rejection | Unit tests with loss/reorder/duplicate/stale bursts |
-| SES-01 | Direct sessions with explicit recipient, opened only after the invited user accepts | [auto] invitation rules (accept/decline/cancel/expiry/busy/speaker/crossed/disconnect) and direct audio reaches only the peer; [2-phone] invitation accepted and declined on phones |
+| SES-01 | Immediate direct call to idle recipient. Explicit acceptance for a recipient in a group | [auto] online lobby, immediate and invitation-based calls, busy/speaker protection, accept/decline/cancel/expiry/disconnect and voice isolation. [2-phone] both call paths and decline |
 | SES-02 | Group sessions with multiple listeners | [auto] one speaker → multiple listeners; [3-phone] physical |
 | SES-03 | Per-session floors (`--floor session`) and global option | [auto] two sessions speak concurrently; global mode denies |
-| SES-04 | Session switch/leave/disconnect cleanup; no audio leakage; return to the previous group after a direct call | [auto] isolation, stale-packet and return-to-group tests |
+| SES-04 | Exclusive membership, session cleanup and restoration of each user's previous group or lobby | [auto] group join refusal during a call, end/disconnect restoration, and stale-packet isolation |
 | UI-01 | Connection screen (username, server IP, status, errors) | [1-phone] screen used to connect |
 | UI-02 | PTT screen (session, speaker, PTT status, prominent button) | [1-phone] button and status behavior |
-| UI-03 | Users and groups list, select group or invite a person; Accept/Decline/Cancel invitation | [1-phone] selection, invitation and session entry |
+| UI-03 | Users and groups list, online idle status, immediate calls and Accept/Decline/Cancel invitations | [1-phone] selection and UI. [2-phone] immediate and invitation-based call paths |
 | TST-01 | — | [2-phone] bidirectional voice |
 | TST-02 | — | [1-phone]+ with internet disconnected and mobile data off |
 | TST-03 | — | [auto] + [2-phone] competing speakers |
@@ -89,6 +91,6 @@ Change history: on 2026-12-09 the owner authorized replacing MON-01 … MON-04 (
 
 ## Progress
 
-Current overall implementation progress: **30/32**. Current overall verification progress: **25/32**. The 1.2.1 reliability work adds automated evidence for NET-01 through NET-03, TST-04 and TST-06 without closing the outstanding physical checks. See `TEST_REPORT.md`.
+Current overall implementation progress: **30/32**. Current overall verification progress: **25/32**. NetVoice 1.2.2 adds automated evidence for SES-01, SES-04, UI-03 and TST-06. Physical verification remains pending. See `TEST_REPORT.md`.
 
 Verification tasks (NET-04, AUD-04, TST-01 … TST-05, FIN-03) count as implemented only once the test has been performed.
