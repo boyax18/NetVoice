@@ -1,0 +1,42 @@
+# Demonstration procedure
+
+Use this procedure for the final demonstration (FIN-03). Record each step's actual outcome in `TEST_REPORT.md`; do not mark a step as demonstrated unless it was performed with the stated devices.
+
+## Device requirements
+
+| Scenario | Minimum devices |
+|---|---|
+| Two-way voice | Laptop server + 2 phones |
+| One speaker, multiple listeners | Laptop server + 3 phones |
+| Two independent concurrent sessions | Laptop server + 4 phones |
+| Single-phone checks (connection, UI, phone→laptop voice) | Laptop server + 1 phone + simulated client |
+
+## Setup (5 minutes)
+
+1. Router powered, **WAN/internet cable unplugged**. Show the router's internet light/status as offline.
+2. Laptop and phones on the router's Wi-Fi. On phones, turn **mobile data off** and show airplane-mode-with-Wi-Fi or the status bar without a cellular data icon.
+3. Show the band in each phone's Wi-Fi details (2.4 GHz or 5 GHz) and note it.
+4. Start the server: `python server\main.py`. Point out TCP 5000/UDP 5001 and the laptop IP.
+5. Optional: start Wireshark on the laptop's Wi-Fi adapter with filter `tcp.port == 5000 || udp.port == 5001`.
+
+## Steps
+
+| # | Action | Expected result |
+|---|---|---|
+| 1 | Connect each phone with a different username | Each phone lists all connected users |
+| 2 | Phones A and B join **General** | Both show "In group: General · 2 member(s)" |
+| 3 | A holds PTT and speaks; then B holds and replies | The listener hears clear speech; both screens show the current speaker |
+| 4 | A and B press PTT at the same moment | Only one is granted; the other shows "… is speaking" |
+| 5 | (3 phones) C joins General; A speaks | B and C both hear A |
+| 6 | A taps C in **People** | A and C enter a private call; B no longer hears A |
+| 7 | (4 phones) B and D join **Staff** while A↔C talk | Both sessions can speak at the same time; no cross-talk |
+| 8 | A holds PTT and closes the app or turns off Wi-Fi | Others see the speaker cleared within 15 s; they can talk again |
+| 9 | Stop the server (Ctrl+C), wait, start it again | Phones show "Reconnecting", then reconnect and rejoin their group |
+| 10 | In Wireshark, show TCP 5000 JSON control frames and UDP 5001 voice datagrams (660 bytes, ~50/s per speaker) | Control and voice traffic visible on the local network only |
+| 11 | (Optional) Start with `--floor global` and repeat step 7 | Only one speaker on the whole server |
+
+## Statements to make accurately
+
+- NetVoice uses the router's existing Wi-Fi. It works on 2.4 GHz or 5 GHz because the hardware provides those bands; NetVoice does not control frequencies.
+- Voice is not encrypted. The tokens only bind packets to connections on a trusted network.
+- Cross-router operation requires routing and firewall rules; state whether it was demonstrated.

@@ -38,7 +38,7 @@ Change history: on 2026-12-09 the owner authorized replacing MON-01 … MON-04 (
 | 6 — Integration testing | TST-05 | Wireshark analysis | Not started | Not started |
 | 6 — Integration testing | TST-06 | Critical defect remediation | Not started | Not started |
 | 7 — Finalization | FIN-01 | Final APK compilation | Not started | Not started |
-| 7 — Finalization | FIN-02 | Technical documentation | Not started | Not started |
+| 7 — Finalization | FIN-02 | Technical documentation | In progress: architecture, deployment, user manual, demonstration, limitations drafted | Not verified: awaiting physical results and final APK |
 | 7 — Finalization | FIN-03 | Final demonstration | Not started | Not started |
 
 ## Acceptance criteria

@@ -6,6 +6,17 @@
 
 See `documentation/IMPLEMENTATION_TRACKER.md` for task-by-task implementation and verification status (32 tasks) and `documentation/TEST_REPORT.md` for actual test results. The protocol is specified in `protocol/README.md`.
 
+## Documentation
+
+| Document | Audience |
+|---|---|
+| `documentation/USER_MANUAL.md` | Staff and trainees using the app |
+| `documentation/DEPLOYMENT.md` | Whoever sets up the router, laptop server, and phones |
+| `documentation/ARCHITECTURE.md` | Technical overview of components, threads, and data flow |
+| `protocol/README.md` | TCP/UDP protocol specification and test vectors |
+| `documentation/DEMONSTRATION.md` | Step-by-step demonstration procedure |
+| `documentation/LIMITATIONS.md` | Known limitations and verification gaps |
+
 ## Workspace
 
 - `android/` — Gradle Wrapper project and native Android app.
