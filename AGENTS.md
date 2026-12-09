@@ -1,4 +1,4 @@
-# NetVoice development instructions
+# NetVoice developer's development instructions
 
 ## Required workflow
 
