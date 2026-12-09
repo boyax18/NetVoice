@@ -1,0 +1,441 @@
+import json
+import unittest
+
+import support
+from netvoice.hub import ReplayWindow, TokenBucket
+from netvoice.protocol import PT_AUDIO, PT_REGISTER, PT_REGISTER_ACK, decode_packet, encode_packet
+
+HubHarness = support.HubHarness
+
+
+class RegistryTests(unittest.TestCase):
+    """NET-01: identification, unique ids, registry, heartbeat, cleanup."""
+
+    def setUp(self) -> None:
+        self.h = HubHarness()
+
+    def hello(self, **message):
+        message.setdefault("type", "hello")
+        return self.h.hub.hello(object(), json.dumps(message).encode())
+
+    def test_welcome_contents_and_unique_ids(self) -> None:
+        a = self.h.connect("Ana", udp=False)
+        b = self.h.connect("Ben", udp=False)
+        self.assertNotEqual(a.id, b.id)
+        welcome = self.h.last(a, "welcome")
+        self.assertEqual(welcome["client_id"], a.id)
+        self.assertEqual(welcome["protocol"], 1)
+        self.assertEqual(welcome["udp_port"], 5001)
+        self.assertEqual(len(welcome["udp_token"]), 16)
+        self.assertEqual(len(welcome["session_token"]), 32)
+        self.assertEqual(welcome["floor_scope"], "session")
+        self.assertEqual(welcome["audio"]["frame_bytes"], 640)
+        roster = self.h.last(a, "roster")
+        self.assertEqual([u["name"] for u in roster["users"]], ["Ana", "Ben"])
+        self.assertEqual([g["name"] for g in roster["groups"]], ["General", "Staff", "Trainees"])
+
+    def test_rejections(self) -> None:
+        self.h.connect("Ana", udp=False)
+        cases = [
+            ({"type": "ping", "t": 1}, "hello_required"),
+            ({"protocol": 2, "username": "X"}, "unsupported_protocol"),
+            ({"protocol": 1, "username": "bad/name"}, "invalid_username"),
+            ({"protocol": 1, "username": " ana "}, "username_taken"),
+            ({"protocol": 1, "username": "ANA", "resume_token": "0" * 32}, "username_taken"),
+        ]
+        for message, code in cases:
+            with self.subTest(code):
+                client, error = self.hello(**message)
+                self.assertIsNone(client)
+                self.assertEqual(error["code"], code)
+                self.assertTrue(error["fatal"])
+        client, error = self.h.hub.hello(object(), b"garbage")
+        self.assertEqual(error["code"], "hello_required")
+
+    def test_server_full(self) -> None:
+        h = HubHarness(max_clients=2)
+        h.connect("A", udp=False)
+        h.connect("B", udp=False)
+        client, error = h.hub.hello(object(), support.body(type="hello", protocol=1, username="C"))
+        self.assertEqual(error["code"], "server_full")
+
+    def test_resume_token_replaces_stale_connection(self) -> None:
+        ana = self.h.connect("Ana")
+        self.h.frame(ana, type="join", session_id=1)
+        token = ana.session_token
+        new = self.h.connect("ana", resume_token=token)
+        self.assertNotEqual(new.id, ana.id)
+        self.assertIn({"type": "bye", "reason": "replaced"}, self.h.sent[ana.id])
+        self.assertIn(ana.id, self.h.closed)
+        self.assertNotIn(ana.id, self.h.hub.clients)
+        self.assertEqual(len(self.h.hub.sessions[1].members), 0)
+
+    def test_ping_pong_and_second_hello(self) -> None:
+        a = self.h.connect("Ana", udp=False)
+        self.h.frame(a, type="ping", t=77)
+        self.assertEqual(self.h.last(a, "pong"), {"type": "pong", "t": 77})
+        self.h.frame(a, type="hello", protocol=1, username="Ana")
+        self.assertEqual(self.h.last(a, "error")["code"], "already_registered")
+
+    def test_invalid_messages_nonfatal_until_limit(self) -> None:
+        a = self.h.connect("Ana", udp=False)
+        for _ in range(20):
+            self.h.hub.frame(a, b"{bad json")
+        self.assertEqual(len(self.h.messages(a, "error")), 20)
+        self.assertTrue(a.open)
+        self.h.hub.frame(a, support.body(type="nope"))
+        self.assertFalse(a.open)
+        self.assertEqual(self.h.last(a, "bye")["reason"], "protocol_error")
+
+    def test_control_rate_limit(self) -> None:
+        a = self.h.connect("Ana", udp=False)
+        for i in range(41):
+            self.h.frame(a, type="ping", t=i)
+        self.assertFalse(a.open)
+        self.assertEqual(self.h.last(a, "bye")["reason"], "rate_limited")
+
+    def test_heartbeat_timeout(self) -> None:
+        a = self.h.connect("Ana", udp=False)
+        b = self.h.connect("Ben", udp=False)
+        self.h.now += 10
+        self.h.frame(b, type="ping", t=1)
+        self.h.now += 6  # Ana silent 16 s, Ben 6 s
+        self.h.hub.tick()
+        self.assertFalse(a.open)
+        self.assertTrue(b.open)
+        self.assertEqual(self.h.last(a, "bye")["reason"], "timeout")
+        self.assertEqual([u["name"] for u in self.h.last(b, "roster")["users"]], ["Ben"])
+
+    def test_disconnect_cleanup_is_idempotent(self) -> None:
+        a = self.h.connect("Ana")
+        b = self.h.connect("Ben")
+        self.h.frame(a, type="join", session_id=1)
+        self.h.frame(b, type="join", session_id=1)
+        self.h.frame(a, type="talk_request", session_id=1)
+        self.h.hub.drop(a)
+        self.h.hub.drop(a)
+        session = self.h.hub.sessions[1]
+        self.assertIsNone(session.speaker)
+        self.assertEqual(list(session.members), [b.id])
+        self.assertIsNone(a.udp_addr)
+        self.assertEqual(self.h.closed.count(a.id), 1)
+        self.assertIsNone(self.h.last(b, "session")["session"]["speaker_id"])
+
+
+class UdpTests(unittest.TestCase):
+    """NET-03: endpoint registration and validated relay."""
+
+    def setUp(self) -> None:
+        self.h = HubHarness()
+        self.a = self.h.connect("Ana")
+        self.b = self.h.connect("Ben")
+        self.c = self.h.connect("Cy")
+        for client in (self.a, self.b, self.c):
+            self.h.frame(client, type="join", session_id=1)
+        self.h.frame(self.a, type="talk_request", session_id=1)
+        self.burst = self.h.last(self.a, "talk_granted")["burst_id"]
+        self.h.clear()
+
+    def test_register_ack_and_endpoint_update(self) -> None:
+        d = self.h.connect("Dee", udp=False)
+        self.h.hub.datagram(encode_packet(PT_REGISTER, d.id, sequence=9, payload=d.udp_token), ("1.2.3.4", 5555))
+        self.assertEqual(d.udp_addr, ("1.2.3.4", 5555))
+        ack = decode_packet(self.h.datagrams[-1][0])
+        self.assertEqual((ack.type, ack.client_id, ack.sequence), (PT_REGISTER_ACK, d.id, 9))
+        self.assertEqual(self.h.datagrams[-1][1], ("1.2.3.4", 5555))
+        self.h.hub.datagram(encode_packet(PT_REGISTER, d.id, payload=d.udp_token), ("1.2.3.4", 6666))
+        self.assertEqual(d.udp_addr, ("1.2.3.4", 6666))
+
+    def test_register_rejected_with_wrong_token_or_unknown_client(self) -> None:
+        d = self.h.connect("Dee", udp=False)
+        self.h.clear()
+        self.h.hub.datagram(encode_packet(PT_REGISTER, d.id, payload=bytes(8)), ("1.2.3.4", 1))
+        self.h.hub.datagram(encode_packet(PT_REGISTER, 999, payload=d.udp_token), ("1.2.3.4", 1))
+        self.assertIsNone(d.udp_addr)
+        self.assertEqual(self.h.datagrams, [])
+        self.assertEqual(self.h.hub.stats["udp_register_rejected"], 2)
+
+    def test_audio_forwarded_unchanged_to_other_members_only(self) -> None:
+        packet = encode_packet(PT_AUDIO, self.a.id, 1, self.burst, 0, bytes(range(256)) * 2 + bytes(128))
+        self.h.hub.datagram(packet, self.a.udp_addr)
+        self.assertCountEqual(self.h.audio_recipients(), [self.b.udp_addr, self.c.udp_addr])
+        self.assertTrue(all(data == packet for data, _ in self.h.datagrams))
+
+    def test_rejections(self) -> None:
+        a = self.a
+        cases = [
+            (lambda: self.h.audio(a, 1, self.burst, 1, addr=("6.6.6.6", 1)), "audio_drop_unregistered"),
+            (lambda: self.h.audio(self.b, 1, self.burst, 1), "audio_drop_not_speaker"),
+            (lambda: self.h.audio(a, 2, self.burst, 1), "audio_drop_wrong_session"),
+            (lambda: self.h.audio(a, 1, self.burst + 1, 1), "audio_drop_stale_burst"),
+            (lambda: self.h.hub.datagram(b"NV\x01\x03garbage", a.udp_addr), "udp_invalid_truncated"),
+            (lambda: self.h.hub.datagram(encode_packet(PT_REGISTER_ACK, a.id), a.udp_addr), "udp_unexpected_type"),
+        ]
+        for action, stat in cases:
+            with self.subTest(stat):
+                action()
+                self.assertEqual(self.h.hub.stats[stat], 1)
+        self.assertEqual(self.h.datagrams, [])
+
+    def test_replay_and_duplicates(self) -> None:
+        for seq in (5, 5, 3, 3, 6):
+            self.h.audio(self.a, 1, self.burst, seq)
+        self.assertEqual(self.h.hub.stats["audio_accepted"], 3)  # 5, 3, 6
+        self.assertEqual(self.h.hub.stats["audio_drop_replay"], 2)
+        for seq in range(7, 80):
+            self.h.now += 0.02
+            self.h.audio(self.a, 1, self.burst, seq)
+        self.h.audio(self.a, 1, self.burst, 10)  # more than 64 behind 79
+        self.assertEqual(self.h.hub.stats["audio_drop_replay"], 3)
+
+    def test_rate_limit(self) -> None:
+        for seq in range(40):  # 40 packets at one instant; bucket holds 25
+            self.h.audio(self.a, 1, self.burst, seq)
+        self.assertEqual(self.h.hub.stats["audio_accepted"], 25)
+        self.assertEqual(self.h.hub.stats["audio_drop_rate_limited"], 15)
+
+    def test_listener_without_endpoint_is_skipped(self) -> None:
+        self.c.udp_addr = None
+        self.h.audio(self.a, 1, self.burst, 0)
+        self.assertEqual(self.h.audio_recipients(), [self.b.udp_addr])
+
+
+class FloorTests(unittest.TestCase):
+    """PTT-02 / SES-03: speaking permission, timeouts, independent sessions."""
+
+    def setUp(self) -> None:
+        self.h = HubHarness(max_talk_ms=60000)
+        self.a, self.b, self.c, self.d = (self.h.connect(n) for n in ("Ana", "Ben", "Cy", "Dee"))
+        for client in (self.a, self.b):
+            self.h.frame(client, type="join", session_id=1)
+
+    def test_grant_deny_release(self) -> None:
+        self.h.frame(self.a, type="talk_request", session_id=1)
+        grant = self.h.last(self.a, "talk_granted")
+        self.assertEqual(grant["max_ms"], 60000)
+        snap = self.h.last(self.b, "session")["session"]
+        self.assertEqual((snap["speaker_id"], snap["speaker_name"], snap["burst_id"]),
+                         (self.a.id, "Ana", grant["burst_id"]))
+        roster = self.h.last(self.c, "roster")
+        self.assertTrue(next(u for u in roster["users"] if u["id"] == self.a.id)["speaking"])
+        self.assertEqual(roster["groups"][0]["speaker_id"], self.a.id)
+
+        self.h.frame(self.b, type="talk_request", session_id=1)
+        denied = self.h.last(self.b, "talk_denied")
+        self.assertEqual((denied["reason"], denied["speaker_id"]), ("busy", self.a.id))
+
+        self.h.frame(self.a, type="talk_request", session_id=1)  # idempotent
+        self.assertEqual(self.h.messages(self.a, "talk_granted")[-1]["burst_id"], grant["burst_id"])
+
+        self.h.frame(self.a, type="talk_release", session_id=1, burst_id=grant["burst_id"] + 5)
+        self.assertIs(self.h.hub.sessions[1].speaker, self.a)  # stale release ignored
+        self.h.frame(self.a, type="talk_release", session_id=1, burst_id=grant["burst_id"])
+        self.assertIsNone(self.h.hub.sessions[1].speaker)
+        self.assertIsNone(self.h.last(self.b, "session")["session"]["speaker_id"])
+
+        self.h.frame(self.b, type="talk_request", session_id=1)
+        second = self.h.last(self.b, "talk_granted")
+        self.assertGreater(second["burst_id"], grant["burst_id"])
+
+    def test_request_rules(self) -> None:
+        self.h.frame(self.c, type="talk_request", session_id=1)  # not a member
+        self.assertEqual(self.h.last(self.c, "talk_denied")["reason"], "not_member")
+        e = self.h.connect("Eve", udp=False)
+        self.h.frame(e, type="join", session_id=1)
+        self.h.frame(e, type="talk_request", session_id=1)
+        self.assertEqual(self.h.last(e, "talk_denied")["reason"], "udp_not_registered")
+
+    def test_timeout_revokes(self) -> None:
+        self.h.frame(self.a, type="talk_request", session_id=1)
+        burst = self.h.last(self.a, "talk_granted")["burst_id"]
+        self.h.now += 59.9
+        self.h.frame(self.a, type="ping", t=1)
+        self.h.frame(self.b, type="ping", t=1)
+        self.h.hub.tick()
+        self.assertIs(self.h.hub.sessions[1].speaker, self.a)
+        self.h.now += 0.2
+        self.h.hub.tick()
+        self.assertEqual(self.h.last(self.a, "talk_revoked"),
+                         {"type": "talk_revoked", "session_id": 1, "burst_id": burst, "reason": "timeout"})
+        self.assertIsNone(self.h.hub.sessions[1].speaker)
+        self.h.clear()
+        self.h.audio(self.a, 1, burst, 100)
+        self.assertEqual(self.h.datagrams, [])
+
+    def test_speaker_disconnect_releases(self) -> None:
+        self.h.frame(self.a, type="talk_request", session_id=1)
+        self.h.hub.drop(self.a)
+        self.assertIsNone(self.h.hub.sessions[1].speaker)
+        self.h.frame(self.b, type="talk_request", session_id=1)
+        self.assertEqual(self.h.last(self.b, "talk_granted")["session_id"], 1)
+
+    def test_independent_sessions_speak_concurrently(self) -> None:
+        for client in (self.c, self.d):
+            self.h.frame(client, type="join", session_id=2)
+        self.h.frame(self.a, type="talk_request", session_id=1)
+        self.h.frame(self.c, type="talk_request", session_id=2)
+        b1 = self.h.last(self.a, "talk_granted")["burst_id"]
+        b2 = self.h.last(self.c, "talk_granted")["burst_id"]
+        self.h.clear()
+        self.h.audio(self.a, 1, b1, 0)
+        self.assertEqual(self.h.audio_recipients(), [self.b.udp_addr])
+        self.h.clear()
+        self.h.audio(self.c, 2, b2, 0)
+        self.assertEqual(self.h.audio_recipients(), [self.d.udp_addr])
+
+    def test_global_floor_mode(self) -> None:
+        h = HubHarness(floor_scope="global")
+        a, b, c = (h.connect(n) for n in ("Ana", "Ben", "Cy"))
+        h.frame(a, type="join", session_id=1)
+        h.frame(b, type="join", session_id=2)
+        h.frame(c, type="join", session_id=2)
+        self.assertEqual(h.last(a, "welcome")["floor_scope"], "global")
+        h.frame(a, type="talk_request", session_id=1)
+        h.frame(b, type="talk_request", session_id=2)
+        denied = h.last(b, "talk_denied")
+        self.assertEqual((denied["reason"], denied["speaker_id"]), ("global_busy", a.id))
+        h.frame(a, type="talk_release", session_id=1, burst_id=h.last(a, "talk_granted")["burst_id"])
+        h.frame(b, type="talk_request", session_id=2)
+        self.assertEqual(h.last(b, "talk_granted")["session_id"], 2)
+
+
+class SessionTests(unittest.TestCase):
+    """SES-01/02/04: direct and group sessions, isolation, cleanup."""
+
+    def setUp(self) -> None:
+        self.h = HubHarness()
+        self.a, self.b, self.c, self.d = (self.h.connect(n) for n in ("Ana", "Ben", "Cy", "Dee"))
+
+    def test_group_join_switch_and_leave(self) -> None:
+        self.h.frame(self.a, type="join", session_id=1)
+        msg = self.h.last(self.a, "session")
+        self.assertEqual((msg["reason"], msg["session"]["kind"], msg["session"]["name"]), ("joined", "group", "General"))
+        self.h.frame(self.b, type="join", session_id=1)
+        self.assertEqual(self.h.last(self.a, "session")["reason"], "updated")
+        self.assertEqual(len(self.h.last(self.a, "session")["session"]["members"]), 2)
+        self.h.frame(self.a, type="join", session_id=2)
+        self.assertEqual(self.h.last(self.a, "session")["session"]["id"], 2)
+        self.assertEqual([m["id"] for m in self.h.last(self.b, "session")["session"]["members"]], [self.b.id])
+        self.h.frame(self.a, type="leave")
+        self.assertEqual(self.h.last(self.a, "session"), {"type": "session", "reason": "left", "session": None})
+        self.assertEqual(len(self.h.hub.sessions[2].members), 0)
+
+    def test_join_errors(self) -> None:
+        self.h.frame(self.a, type="join", session_id=99)
+        self.assertEqual(self.h.last(self.a, "error")["code"], "unknown_session")
+        self.h.frame(self.b, type="call", user_id=self.c.id)
+        direct_id = self.b.session.id
+        self.h.frame(self.a, type="join", session_id=direct_id)
+        self.assertEqual(self.h.last(self.a, "error")["code"], "not_a_group")
+        self.assertNotIn(self.a.id, self.h.hub.sessions[direct_id].members)
+
+    def test_group_one_speaker_many_listeners(self) -> None:
+        for client in (self.a, self.b, self.c):
+            self.h.frame(client, type="join", session_id=1)
+        self.h.frame(self.d, type="join", session_id=2)
+        self.h.frame(self.a, type="talk_request", session_id=1)
+        burst = self.h.last(self.a, "talk_granted")["burst_id"]
+        self.h.clear()
+        self.h.audio(self.a, 1, burst, 0)
+        self.assertCountEqual(self.h.audio_recipients(), [self.b.udp_addr, self.c.udp_addr])
+
+    def test_direct_call_reaches_only_peer(self) -> None:
+        for client in (self.a, self.b, self.c, self.d):
+            self.h.frame(client, type="join", session_id=1)
+        self.h.frame(self.a, type="call", user_id=self.b.id)
+        sa, sb = self.h.last(self.a, "session"), self.h.last(self.b, "session")
+        self.assertEqual((sa["reason"], sb["reason"]), ("call", "call"))
+        self.assertEqual(sa["session"]["kind"], "direct")
+        self.assertGreaterEqual(sa["session"]["id"], 1000)
+        self.assertEqual(sa["session"], sb["session"])
+        self.assertEqual([m["id"] for m in self.h.last(self.c, "session")["session"]["members"]],
+                         [self.c.id, self.d.id])
+        sid = sa["session"]["id"]
+        self.h.frame(self.a, type="talk_request", session_id=sid)
+        burst = self.h.last(self.a, "talk_granted")["burst_id"]
+        self.h.clear()
+        self.h.audio(self.a, sid, burst, 0)
+        self.assertEqual(self.h.audio_recipients(), [self.b.udp_addr])
+
+    def test_call_errors_and_busy(self) -> None:
+        self.h.frame(self.a, type="call", user_id=999)
+        self.assertEqual(self.h.last(self.a, "error")["code"], "unknown_user")
+        self.h.frame(self.a, type="call", user_id=self.a.id)
+        self.assertEqual(self.h.last(self.a, "error")["code"], "self_call")
+        self.h.frame(self.a, type="call", user_id=self.b.id)
+        self.h.frame(self.c, type="call", user_id=self.b.id)
+        self.assertEqual(self.h.last(self.c, "error")["code"], "peer_busy")
+        self.assertIsNone(self.c.session)
+        self.h.frame(self.c, type="join", session_id=1)
+        self.h.frame(self.d, type="join", session_id=1)
+        self.h.frame(self.d, type="talk_request", session_id=1)
+        self.h.frame(self.c, type="call", user_id=self.d.id)  # speaking peer is busy
+        self.assertEqual(self.h.messages(self.c, "error")[-1]["code"], "peer_busy")
+        self.assertEqual(self.c.session.id, 1)
+
+    def test_direct_session_ends_on_leave_switch_or_disconnect(self) -> None:
+        for action in ("leave", "join", "drop"):
+            with self.subTest(action):
+                self.h.frame(self.a, type="call", user_id=self.b.id)
+                sid = self.a.session.id
+                if action == "leave":
+                    self.h.frame(self.b, type="leave")
+                elif action == "join":
+                    self.h.frame(self.b, type="join", session_id=3)
+                else:
+                    self.h.hub.drop(self.b)
+                self.assertEqual(self.h.last(self.a, "session"),
+                                 {"type": "session", "reason": "call_ended", "session": None})
+                self.assertNotIn(sid, self.h.hub.sessions)
+                self.assertIsNone(self.a.session)
+                if action == "drop":
+                    break
+
+    def test_switching_session_stops_old_audio_and_new_call_closes_old(self) -> None:
+        for client in (self.a, self.b, self.c):
+            self.h.frame(client, type="join", session_id=1)
+        self.h.frame(self.a, type="talk_request", session_id=1)
+        burst = self.h.last(self.a, "talk_granted")["burst_id"]
+        self.h.frame(self.b, type="join", session_id=2)  # listener switches away
+        self.h.clear()
+        self.h.audio(self.a, 1, burst, 0)
+        self.assertEqual(self.h.audio_recipients(), [self.c.udp_addr])
+        self.h.frame(self.a, type="join", session_id=2)  # speaker switches: floor released
+        self.assertIsNone(self.h.hub.sessions[1].speaker)
+        self.h.clear()
+        self.h.audio(self.a, 1, burst, 1)
+        self.h.audio(self.a, 2, burst, 1)
+        self.assertEqual(self.h.datagrams, [])
+        # stale packets from the old burst never enter a new burst
+        self.h.frame(self.a, type="talk_request", session_id=2)
+        new_burst = self.h.last(self.a, "talk_granted")["burst_id"]
+        self.assertNotEqual(new_burst, burst)
+        self.h.audio(self.a, 2, burst, 2)
+        self.assertEqual(self.h.datagrams, [])
+        self.h.audio(self.a, 2, new_burst, 0)
+        self.assertEqual(self.h.audio_recipients(), [self.b.udp_addr])
+
+    def test_calling_from_direct_moves_to_new_call(self) -> None:
+        self.h.frame(self.a, type="call", user_id=self.b.id)
+        old = self.a.session.id
+        self.h.frame(self.a, type="call", user_id=self.c.id)
+        self.assertEqual(self.h.last(self.b, "session")["reason"], "call_ended")
+        self.assertNotIn(old, self.h.hub.sessions)
+        self.assertEqual(sorted(self.a.session.members), sorted([self.a.id, self.c.id]))
+
+
+class PrimitiveTests(unittest.TestCase):
+    def test_replay_window(self) -> None:
+        w = ReplayWindow(4)
+        self.assertEqual([w.accept(s) for s in (10, 10, 9, 12, 8, 7, 13, 30, 26, 27)],
+                         [True, False, True, True, False, False, True, True, False, True])
+
+    def test_token_bucket(self) -> None:
+        bucket = TokenBucket(rate=10, capacity=2, now=0.0)
+        self.assertEqual([bucket.take(0.0) for _ in range(3)], [True, True, False])
+        self.assertTrue(bucket.take(0.1))
+        self.assertFalse(bucket.take(0.1))
+
+
+if __name__ == "__main__":
+    unittest.main()

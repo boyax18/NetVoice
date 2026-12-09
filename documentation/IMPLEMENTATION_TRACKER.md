@@ -12,25 +12,25 @@ Change history: on 2026-12-09 the owner authorized replacing MON-01 … MON-04 (
 | 0 — Environment and initialization | ENV-02 | Android SDK and device configuration | Complete: evidence recorded | Verified: owner results recorded; SDK platform/build-tools metadata and ADB device rechecked |
 | 0 — Environment and initialization | ENV-03 | Project initialization | Complete | Verified: Python, Gradle/dependencies, APK build, A17 install/launch/logs, and repository checks passed |
 | 0 — Environment and initialization | ENV-04 | TCP/UDP protocol specification | Complete | Verified [auto]: vectors regenerate byte-identically and pass a reference layout check; tracker has 32 unique IDs; governance documents reconciled |
-| 1 — Networking foundation | NET-01 | Python TCP server | Not started | Not started |
-| 1 — Networking foundation | NET-02 | Android TCP client | Not started | Not started |
-| 1 — Networking foundation | NET-03 | UDP endpoint registration and relay | Not started | Not started |
-| 1 — Networking foundation | NET-04 | Physical phone connectivity verification | Not started | Not started |
-| 2 — Audio engine | AUD-01 | Microphone recording | Not started | Not started |
-| 2 — Audio engine | AUD-02 | PCM packetization | Not started | Not started |
-| 2 — Audio engine | AUD-03 | Real-time audio playback | Not started | Not started |
-| 2 — Audio engine | AUD-04 | Phone-to-phone voice verification | Not started | Not started |
-| 3 — Walkie-talkie functionality | PTT-01 | Push-to-talk | Not started | Not started |
-| 3 — Walkie-talkie functionality | PTT-02 | Speaking permissions and timeouts | Not started | Not started |
-| 3 — Walkie-talkie functionality | PTT-03 | Connected users and speaker status | Not started | Not started |
-| 3 — Walkie-talkie functionality | PTT-04 | Jitter buffering and packet handling | Not started | Not started |
-| 4 — Communication sessions | SES-01 | Direct communication session management | Not started | Not started |
-| 4 — Communication sessions | SES-02 | Group communication session management | Not started | Not started |
-| 4 — Communication sessions | SES-03 | Speaking permission and independent session management | Not started | Not started |
-| 4 — Communication sessions | SES-04 | Session isolation and cleanup | Not started | Not started |
-| 5 — Mobile interface | UI-01 | Connection screen | Not started | Not started |
-| 5 — Mobile interface | UI-02 | Push-to-talk communication screen | Not started | Not started |
-| 5 — Mobile interface | UI-03 | Communication selection interface | Not started | Not started |
+| 1 — Networking foundation | NET-01 | Python TCP server | Complete | Verified [auto]: hub unit tests and real-socket tests (partial reads, oversize frame, invalid JSON, duplicate names, resume, heartbeat timeout, abrupt disconnect); LAN smoke test via `192.168.100.46` |
+| 1 — Networking foundation | NET-02 | Android TCP client | Complete | Partially verified: compiles; framing/codec vectors pass in JVM tests. [1-phone] connection pending (no phone attached) |
+| 1 — Networking foundation | NET-03 | UDP endpoint registration and relay | Complete | Partially verified [auto]: server registration, spoofed-source/invalid packets, recipient-only forwarding. Android registration pending [1-phone] |
+| 1 — Networking foundation | NET-04 | Physical phone connectivity verification | Not started | Blocked: no phone attached to ADB (wireless debugging not discoverable) |
+| 2 — Audio engine | AUD-01 | Microphone recording | Complete | Not verified: needs [1-phone] capture test |
+| 2 — Audio engine | AUD-02 | PCM packetization | Complete | Partially verified [auto]: Kotlin packet encoder matches shared vectors; [1-phone] 50 pkt/s pending |
+| 2 — Audio engine | AUD-03 | Real-time audio playback | Complete | Partially verified [auto]: jitter buffer unit tests; AudioTrack playback pending [1-phone] |
+| 2 — Audio engine | AUD-04 | Phone-to-phone voice verification | Not started | Blocked: requires a second physical phone |
+| 3 — Walkie-talkie functionality | PTT-01 | Push-to-talk | Complete | Partially verified [auto]: server floor request/release protocol; Android button behavior pending [1-phone] |
+| 3 — Walkie-talkie functionality | PTT-02 | Speaking permissions and timeouts | Complete | Verified [auto]: contention (5 clients → 1 grant), idempotent grant, stale release, 60 s timeout revoke, speaker disconnect release, global mode |
+| 3 — Walkie-talkie functionality | PTT-03 | Connected users and speaker status | Complete | Partially verified [auto]: roster/session snapshots incl. speaker; on-screen display pending [1-phone] |
+| 3 — Walkie-talkie functionality | PTT-04 | Jitter buffering and packet handling | Complete | Verified [auto]: 10 JVM tests (prebuffer, reorder, loss concealment, stall skip, duplicate/late, stale burst, reset, capacity/latency bound); server replay window tests |
+| 4 — Communication sessions | SES-01 | Direct communication session management | Complete | Verified [auto]: direct audio reaches only the peer; busy/unknown/self-call; call ends on leave, switch, disconnect |
+| 4 — Communication sessions | SES-02 | Group communication session management | Complete | Partially verified [auto]: one speaker → multiple listeners over real sockets; [3-phone] pending |
+| 4 — Communication sessions | SES-03 | Speaking permission and independent session management | Complete | Verified [auto]: two sessions speak concurrently with isolated recipients; `--floor global` denies with `global_busy` |
+| 4 — Communication sessions | SES-04 | Session isolation and cleanup | Complete | Verified [auto]: switching/leaving releases floor, no old-session forwarding, stale-burst packets rejected |
+| 5 — Mobile interface | UI-01 | Connection screen | Complete | Not verified: APK builds; [1-phone] use pending |
+| 5 — Mobile interface | UI-02 | Push-to-talk communication screen | Complete | Not verified: APK builds; [1-phone] use pending |
+| 5 — Mobile interface | UI-03 | Communication selection interface | Complete | Not verified: APK builds; [1-phone] use pending |
 | 6 — Integration testing | TST-01 | Physical phone-to-phone communication | Not started | Not started |
 | 6 — Integration testing | TST-02 | Offline operation | Not started | Not started |
 | 6 — Integration testing | TST-03 | Simultaneous speaking attempts | Not started | Not started |
@@ -85,4 +85,6 @@ Change history: on 2026-12-09 the owner authorized replacing MON-01 … MON-04 (
 
 ## Progress
 
-Current overall implementation progress: **4/32**. Current overall verification progress: **4/32**.
+Current overall implementation progress: **21/32**. Current overall verification progress: **10/32**.
+
+Verification tasks (NET-04, AUD-04, TST-01 … TST-05, FIN-03) count as implemented only once the test has been performed.

@@ -33,3 +33,21 @@ ENV-03 ended at project initialization. Later tasks were authorized on 2026-12-0
 | Reconnection via `resume_token` that replaces a stale connection with the same username | Avoids a 15-second `username_taken` window after Wi-Fi drops while preventing name hijacking by other clients. |
 | Header big-endian, PCM little-endian | Network byte order for protocol fields; PCM kept in Android's native format to avoid per-sample conversion. |
 | No secure authentication or encryption | Out of scope for the proposal; documented explicitly so nothing is over-claimed. |
+
+## Checkpoints 2–5 — implementation (2026-12-09)
+
+| Decision | Rationale |
+|---|---|
+| Server split into an I/O-free `Hub` and an asyncio transport | Every protocol rule is unit-tested deterministically with a fake clock; asyncio's single thread removes locking. |
+| Server-side token buckets (control 20/s burst 40; audio 60/s burst 25) and a 64-packet anti-replay window | Bounded resource use and rejection of duplicate/replayed audio, as required by the specification. |
+| `--max-talk-seconds` limited to 5–600 | Keeps every burst below 65,536 frames so the uint16 sequence never wraps within a burst. |
+| Simulated client (`server/netvoice/simclient.py`, CLI `server/sim_client.py`) | Protocol verification without phones, and a laptop-side peer for single-phone tests. Results are labelled [auto]. |
+| Android: platform APIs only; programmatic views; no AndroidX | Approved scope excludes unnecessary frameworks and keeps the APK small (~0.9 MB). |
+| Android test-only dependencies: JUnit 4.13.2 and `org.json` 20240303 | Needed to run JVM unit tests; `android.jar` contains only stubs for `org.json`. Not packaged in the APK. |
+| One controller `HandlerThread` with connection generations | All client state changes are serialized; callbacks from stale connections are ignored. |
+| Bind TCP and UDP sockets to the Wi-Fi `Network` | Keeps traffic on Wi-Fi when Android treats a no-internet Wi-Fi as non-default and mobile data is on. |
+| Runtime request for `ACCESS_LOCAL_NETWORK` on API 37+ | Android 17 local network protection. The code also works if the permission is install-time; actual protection level to be confirmed on the device. |
+| Capture `VOICE_COMMUNICATION` (fallback `MIC`); playback `USAGE_MEDIA`/speech on the loudspeaker | Voice processing for intelligibility; walkie-talkie audio should come from the loudspeaker, with hardware volume keys controlling media volume. |
+| Jitter buffer: 3-frame prebuffer, capacity 25, latency trim above 10, conceal (attenuated repeat) only when later frames prove a loss | Low latency (~60 ms buffering) with bounded memory, reordering tolerance, and no stale-burst playback. |
+| Disconnect when the app leaves the foreground; reconnect and rejoin the last group on return | Background voice communication is excluded. The screen is kept on while connected. |
+| Press-and-hold PTT disables parent scroll interception | Prevents a small finger drag from cancelling a transmission. |

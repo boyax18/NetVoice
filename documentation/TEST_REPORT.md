@@ -2,6 +2,18 @@
 
 Evidence labels: **[auto]** automated/simulated clients, **[1-phone]** one physical phone, **[N-phone]** several physical phones, **[owner]** owner-supplied.
 
+## Checkpoints 2–5 — server, Android client, audio, PTT, sessions, UI (2026-12-09)
+
+All results below are agent-run on the development laptop. **No physical-device test has been run for these tasks yet**: `adb devices -l` listed no device and `adb mdns services` discovered no wireless-debugging service.
+
+| Check | Command/method | Result |
+|---|---|---|
+| Python server suite | `python -m unittest discover -s server\tests` (also with `PYTHONWARNINGS=default`) | [auto] **57 tests OK** in ~4 s, no warnings: protocol vectors and framing (11), hub logic (32: registry, UDP, floor, sessions, primitives), real-socket integration on loopback (11), CLI options (3) |
+| LAN smoke test, three processes | `python server\main.py`; `python server\sim_client.py --server 192.168.100.46 --name Listener --group 1 --listen 5 --record …`; `python server\sim_client.py --server 192.168.100.46 --name Talker --group 1 --talk-tone 2` | [auto] Listener received burst 1: **100/100 frames**, 0 missing, 0 duplicates, 0 reordered, inter-arrival jitter 0.4 ms, RMS −15.3 dBFS (matches the 8000-amplitude test tone). Server log shows connect, UDP endpoint registration, grant, release, disconnect. Same host, so this is not a phone test. |
+| Android unit tests + debug APK | `.\gradlew.bat --no-daemon --console=plain :app:testDebugUnitTest :app:assembleDebug` | `BUILD SUCCESSFUL`. JUnit XML: `ProtocolTest` 7/7, `JitterBufferTest` 10/10, 0 failures. One earlier run failed to compile a test (`JSONObject.similar` is absent from the android.jar stub used at compile time); the test was rewritten. Gradle prints a non-fatal "SDK XML version 4" toolchain warning. |
+| APK metadata | `aapt dump badging app-debug.apk` (Build-Tools 36.0.0) | `com.netvoice.app`, versionCode 2, versionName 1.0.0, min SDK 26, target/compile SDK 37; permissions INTERNET, ACCESS_NETWORK_STATE, RECORD_AUDIO, ACCESS_LOCAL_NETWORK; launcher `MainActivity`. APK 922,546 bytes. |
+| Physical phone | `adb devices -l`; `adb mdns services` | **Blocked**: no device available. NET-04, AUD-01/03 playback/capture, UI-01…03 remain unverified on hardware. |
+
 ## ENV-04 — protocol and scope (2026-12-09)
 
 Baseline before changes (agent-run): `python -m unittest discover -s server\tests -v` → 1 test OK; `.\gradlew.bat --no-daemon --console=plain :app:assembleDebug` → `BUILD SUCCESSFUL` (all tasks up-to-date). ADB `devices -l` listed no attached device at that time.

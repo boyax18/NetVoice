@@ -1,0 +1,568 @@
+"""Server-authoritative NetVoice state: users, sessions, speaking floor, voice relay.
+
+The Hub performs no I/O. The transport layer supplies three callbacks:
+
+* ``send(client, message)``   – queue a control message to a client.
+* ``close(client)``          – close a client's TCP connection.
+* ``sendto(data, address)``  – send a UDP datagram.
+
+and a monotonic clock (seconds). This makes every rule in protocol/README.md
+testable deterministically without sockets.
+"""
+
+from __future__ import annotations
+
+import hmac
+import logging
+import secrets
+from collections import Counter
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+from . import __version__
+from .protocol import (
+    AUDIO_FORMAT,
+    HEARTBEAT_INTERVAL_MS,
+    HEARTBEAT_TIMEOUT_MS,
+    PROTOCOL_VERSION,
+    PT_AUDIO,
+    PT_REGISTER,
+    PT_REGISTER_ACK,
+    MessageError,
+    PacketError,
+    decode_packet,
+    encode_packet,
+    normalize_username,
+    parse_body,
+    username_key,
+    validate_client_message,
+)
+
+log = logging.getLogger("netvoice.hub")
+
+DIRECT_SESSION_BASE = 1000
+MAX_INVALID_MESSAGES = 20
+CONTROL_RATE = 20.0
+CONTROL_BURST = 40.0
+AUDIO_RATE = 60.0
+AUDIO_BURST = 25.0
+REPLAY_WINDOW = 64
+
+Address = tuple[Any, ...]
+
+
+class TokenBucket:
+    def __init__(self, rate: float, capacity: float, now: float) -> None:
+        self.rate = rate
+        self.capacity = capacity
+        self.tokens = capacity
+        self.stamp = now
+
+    def take(self, now: float) -> bool:
+        self.tokens = min(self.capacity, self.tokens + max(0.0, now - self.stamp) * self.rate)
+        self.stamp = now
+        if self.tokens >= 1.0:
+            self.tokens -= 1.0
+            return True
+        return False
+
+
+class ReplayWindow:
+    """Sliding anti-replay window over uint16 sequence numbers within one burst."""
+
+    def __init__(self, size: int = REPLAY_WINDOW) -> None:
+        self.size = size
+        self.mask = (1 << size) - 1
+        self.high = -1
+        self.bits = 0
+
+    def accept(self, seq: int) -> bool:
+        if self.high < 0:
+            self.high, self.bits = seq, 1
+            return True
+        if seq > self.high:
+            shift = seq - self.high
+            self.bits = ((self.bits << shift) | 1) & self.mask if shift < self.size else 1
+            self.high = seq
+            return True
+        offset = self.high - seq
+        if offset >= self.size or (self.bits >> offset) & 1:
+            return False
+        self.bits |= 1 << offset
+        return True
+
+
+@dataclass(eq=False)
+class Client:
+    id: int
+    name: str
+    conn: Any
+    session_token: str
+    udp_token: bytes
+    connected_at: float
+    last_seen: float
+    control_bucket: TokenBucket
+    audio_bucket: TokenBucket
+    udp_addr: Address | None = None
+    session: "Session | None" = None
+    invalid_messages: int = 0
+    open: bool = True
+
+    @property
+    def key(self) -> str:
+        return username_key(self.name)
+
+
+@dataclass(eq=False)
+class Session:
+    id: int
+    kind: str  # "group" or "direct"
+    name: str
+    members: dict[int, Client] = field(default_factory=dict)
+    speaker: Client | None = None
+    burst_id: int = 0
+    granted_at: float = 0.0
+    window: ReplayWindow = field(default_factory=ReplayWindow)
+
+    def snapshot(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "kind": self.kind,
+            "name": self.name,
+            "members": [{"id": m.id, "name": m.name} for m in self.members.values()],
+            "speaker_id": self.speaker.id if self.speaker else None,
+            "speaker_name": self.speaker.name if self.speaker else None,
+            "burst_id": self.burst_id if self.speaker else None,
+        }
+
+
+@dataclass
+class HubConfig:
+    groups: tuple[str, ...] = ("General", "Staff", "Trainees")
+    floor_scope: str = "session"  # or "global"
+    max_talk_ms: int = 60000
+    max_clients: int = 64
+    udp_port: int = 5001
+    heartbeat_timeout_ms: int = HEARTBEAT_TIMEOUT_MS
+
+
+class Hub:
+    def __init__(
+        self,
+        config: HubConfig,
+        send: Callable[[Client, dict[str, Any]], None],
+        close: Callable[[Client], None],
+        sendto: Callable[[bytes, Address], None],
+        clock: Callable[[], float],
+    ) -> None:
+        if config.floor_scope not in ("session", "global"):
+            raise ValueError("floor_scope must be 'session' or 'global'")
+        self.config = config
+        self._send = send
+        self._close = close
+        self._sendto = sendto
+        self._clock = clock
+        self.clients: dict[int, Client] = {}
+        self.sessions: dict[int, Session] = {}
+        self.stats: Counter[str] = Counter()
+        self._next_client_id = 1
+        self._next_direct_id = DIRECT_SESSION_BASE
+        self._next_burst_id = 1
+        self._touched: dict[int, str] = {}
+        self._dirty: set[int] = set()
+        self._roster_dirty = False
+        for index, name in enumerate(config.groups, start=1):
+            self.sessions[index] = Session(index, "group", name)
+
+    # ------------------------------------------------------------------ TCP
+    def hello(self, conn: Any, body: bytes) -> tuple[Client | None, dict[str, Any] | None]:
+        """Handle the first frame of a connection. Returns (client, None) or (None, error)."""
+        try:
+            message = parse_body(body)
+            if message["type"] != "hello":
+                return None, _error("hello_required", "first message must be hello", True)
+            validate_client_message(message)
+        except MessageError as exc:
+            return None, _error("hello_required", str(exc), True)
+        if message["protocol"] != PROTOCOL_VERSION:
+            return None, _error("unsupported_protocol", f"server speaks protocol {PROTOCOL_VERSION}", True)
+        name = normalize_username(message["username"])
+        if name is None:
+            return None, _error("invalid_username", "1-24 letters, digits, spaces, '.', '_' or '-'", True)
+        existing = self._find_by_name(name)
+        if existing is not None:
+            token = message.get("resume_token")
+            if isinstance(token, str) and hmac.compare_digest(token, existing.session_token):
+                log.info("client %s (%s) replaced by reconnection", existing.id, existing.name)
+                self.stats["reconnect_replaced"] += 1
+                self.drop(existing, bye="replaced")
+            else:
+                return None, _error("username_taken", f"'{name}' is already connected", True)
+        if len(self.clients) >= self.config.max_clients:
+            return None, _error("server_full", "maximum number of users reached", True)
+
+        now = self._clock()
+        client = Client(
+            id=self._next_client_id,
+            name=name,
+            conn=conn,
+            session_token=secrets.token_hex(16),
+            udp_token=secrets.token_bytes(8),
+            connected_at=now,
+            last_seen=now,
+            control_bucket=TokenBucket(CONTROL_RATE, CONTROL_BURST, now),
+            audio_bucket=TokenBucket(AUDIO_RATE, AUDIO_BURST, now),
+        )
+        self._next_client_id += 1
+        self.clients[client.id] = client
+        self.stats["clients_accepted"] += 1
+        log.info("client %s connected as %r", client.id, client.name)
+        self._send(client, {
+            "type": "welcome",
+            "protocol": PROTOCOL_VERSION,
+            "server": f"netvoice-server/{__version__}",
+            "client_id": client.id,
+            "username": client.name,
+            "session_token": client.session_token,
+            "udp_port": self.config.udp_port,
+            "udp_token": client.udp_token.hex(),
+            "heartbeat_interval_ms": HEARTBEAT_INTERVAL_MS,
+            "heartbeat_timeout_ms": self.config.heartbeat_timeout_ms,
+            "max_talk_ms": self.config.max_talk_ms,
+            "floor_scope": self.config.floor_scope,
+            "audio": dict(AUDIO_FORMAT),
+        })
+        self._roster_dirty = True
+        self._flush()
+        return client, None
+
+    def frame(self, client: Client, body: bytes) -> None:
+        """Handle a frame from a registered client."""
+        if not client.open:
+            return
+        now = self._clock()
+        client.last_seen = now
+        if not client.control_bucket.take(now):
+            self.stats["control_rate_limited"] += 1
+            self.drop(client, bye="rate_limited")
+            return
+        try:
+            message = validate_client_message(parse_body(body))
+        except MessageError as exc:
+            self._invalid(client, str(exc))
+            return
+        handler = getattr(self, "_on_" + message["type"])
+        handler(client, message)
+        self._flush()
+
+    def drop(self, client: Client, bye: str | None = None) -> None:
+        """Disconnect a client and release everything it holds. Idempotent."""
+        if not client.open:
+            return
+        if bye is not None:
+            self._send(client, {"type": "bye", "reason": bye})
+        client.open = False
+        self._leave(client, to_lobby=False)
+        self.clients.pop(client.id, None)
+        client.udp_addr = None
+        self._roster_dirty = True
+        self.stats["clients_dropped"] += 1
+        log.info("client %s (%s) disconnected%s", client.id, client.name, f" ({bye})" if bye else "")
+        self._close(client)
+        self._flush()
+
+    def tick(self) -> None:
+        """Enforce heartbeat and talk-duration timeouts. Call a few times per second."""
+        now = self._clock()
+        timeout_s = self.config.heartbeat_timeout_ms / 1000.0
+        for client in list(self.clients.values()):
+            if now - client.last_seen > timeout_s:
+                self.stats["heartbeat_timeouts"] += 1
+                self.drop(client, bye="timeout")
+        max_talk_s = self.config.max_talk_ms / 1000.0
+        for session in list(self.sessions.values()):
+            speaker = session.speaker
+            if speaker is not None and now - session.granted_at >= max_talk_s:
+                self._send(speaker, {
+                    "type": "talk_revoked", "session_id": session.id,
+                    "burst_id": session.burst_id, "reason": "timeout",
+                })
+                self.stats["talk_timeouts"] += 1
+                log.info("talk burst %s in session %s timed out", session.burst_id, session.id)
+                self._end_burst(session)
+        self._flush()
+
+    def shutdown(self) -> None:
+        for client in list(self.clients.values()):
+            self.drop(client, bye="shutdown")
+
+    # ------------------------------------------------------------- handlers
+    def _on_hello(self, client: Client, message: dict[str, Any]) -> None:
+        self._send(client, _error("already_registered", "hello already accepted", False))
+
+    def _on_ping(self, client: Client, message: dict[str, Any]) -> None:
+        self._send(client, {"type": "pong", "t": message["t"]})
+
+    def _on_bye(self, client: Client, message: dict[str, Any]) -> None:
+        self.drop(client)
+
+    def _on_leave(self, client: Client, message: dict[str, Any]) -> None:
+        if client.session is not None:
+            self._leave(client, to_lobby=True)
+
+    def _on_join(self, client: Client, message: dict[str, Any]) -> None:
+        session = self.sessions.get(message["session_id"])
+        if session is None:
+            self._send(client, _error("unknown_session", "no such session", False))
+            return
+        if session.kind != "group":
+            self._send(client, _error("not_a_group", "direct sessions are joined by call", False))
+            return
+        if client.session is session:
+            self._touched[client.id] = "joined"
+            return
+        self._leave(client, to_lobby=False)
+        self._enter(client, session, "joined")
+
+    def _on_call(self, client: Client, message: dict[str, Any]) -> None:
+        peer = self.clients.get(message["user_id"])
+        if peer is None:
+            self._send(client, _error("unknown_user", "user is not connected", False))
+            return
+        if peer is client:
+            self._send(client, _error("self_call", "cannot call yourself", False))
+            return
+        current = client.session
+        if current is not None and current.kind == "direct" and peer.id in current.members:
+            self._touched[client.id] = "call"  # already in a call with this peer
+            return
+        peer_session = peer.session
+        if (peer_session is not None and peer_session.kind == "direct") or (
+            peer_session is not None and peer_session.speaker is peer
+        ):
+            self._send(client, _error("peer_busy", f"{peer.name} is busy", False))
+            return
+        self._leave(client, to_lobby=False)
+        self._leave(peer, to_lobby=False)
+        session = Session(self._next_direct_id, "direct", f"{client.name} ↔ {peer.name}")
+        self._next_direct_id += 1
+        self.sessions[session.id] = session
+        self.stats["direct_sessions"] += 1
+        log.info("direct session %s: %s -> %s", session.id, client.name, peer.name)
+        self._enter(client, session, "call")
+        self._enter(peer, session, "call")
+
+    def _on_talk_request(self, client: Client, message: dict[str, Any]) -> None:
+        session = client.session
+        sid = message["session_id"]
+        if session is None or session.id != sid:
+            self._deny(client, sid, "not_member", None)
+            return
+        if session.speaker is client:
+            self._grant_message(client, session)  # idempotent re-grant
+            return
+        if session.speaker is not None:
+            self._deny(client, sid, "busy", session.speaker.id)
+            return
+        if self.config.floor_scope == "global":
+            other = next((s for s in self.sessions.values() if s.speaker is not None), None)
+            if other is not None:
+                self._deny(client, sid, "global_busy", other.speaker.id if other.speaker else None)
+                return
+        if client.udp_addr is None:
+            self._deny(client, sid, "udp_not_registered", None)
+            return
+        session.speaker = client
+        session.burst_id = self._next_burst_id
+        self._next_burst_id += 1
+        session.granted_at = self._clock()
+        session.window = ReplayWindow()
+        self.stats["talk_granted"] += 1
+        log.info("session %s: %s granted burst %s", session.id, client.name, session.burst_id)
+        self._grant_message(client, session)
+        self._dirty.add(session.id)
+        self._roster_dirty = True
+
+    def _on_talk_release(self, client: Client, message: dict[str, Any]) -> None:
+        session = client.session
+        if (
+            session is not None
+            and session.id == message["session_id"]
+            and session.speaker is client
+            and session.burst_id == message["burst_id"]
+        ):
+            log.info("session %s: %s released burst %s", session.id, client.name, session.burst_id)
+            self._end_burst(session)
+        else:
+            self.stats["stale_release"] += 1
+
+    # -------------------------------------------------------------- helpers
+    def _grant_message(self, client: Client, session: Session) -> None:
+        self._send(client, {
+            "type": "talk_granted", "session_id": session.id,
+            "burst_id": session.burst_id, "max_ms": self.config.max_talk_ms,
+        })
+
+    def _deny(self, client: Client, session_id: int, reason: str, speaker_id: int | None) -> None:
+        self.stats[f"talk_denied_{reason}"] += 1
+        self._send(client, {
+            "type": "talk_denied", "session_id": session_id, "reason": reason, "speaker_id": speaker_id,
+        })
+
+    def _end_burst(self, session: Session) -> None:
+        session.speaker = None
+        session.burst_id = 0
+        self._dirty.add(session.id)
+        self._roster_dirty = True
+
+    def _enter(self, client: Client, session: Session, reason: str) -> None:
+        session.members[client.id] = client
+        client.session = session
+        self._touched[client.id] = reason
+        self._dirty.add(session.id)
+        self._roster_dirty = True
+
+    def _leave(self, client: Client, to_lobby: bool) -> None:
+        session = client.session
+        if session is None:
+            return
+        if session.speaker is client:
+            self._end_burst(session)
+        session.members.pop(client.id, None)
+        client.session = None
+        self._roster_dirty = True
+        if to_lobby:
+            self._touched[client.id] = "left"
+        if session.kind == "direct":
+            for other in list(session.members.values()):
+                other.session = None
+                self._touched[other.id] = "call_ended"
+            session.members.clear()
+            self.sessions.pop(session.id, None)
+            log.info("direct session %s closed", session.id)
+        else:
+            self._dirty.add(session.id)
+
+    def _invalid(self, client: Client, detail: str) -> None:
+        client.invalid_messages += 1
+        self.stats["invalid_messages"] += 1
+        if client.invalid_messages > MAX_INVALID_MESSAGES:
+            self.drop(client, bye="protocol_error")
+        else:
+            self._send(client, _error("invalid_message", detail, False))
+
+    def _find_by_name(self, name: str) -> Client | None:
+        key = username_key(name)
+        return next((c for c in self.clients.values() if c.key == key), None)
+
+    def roster(self) -> dict[str, Any]:
+        return {
+            "type": "roster",
+            "users": [
+                {
+                    "id": c.id,
+                    "name": c.name,
+                    "session_id": c.session.id if c.session else None,
+                    "speaking": c.session is not None and c.session.speaker is c,
+                }
+                for c in self.clients.values()
+            ],
+            "groups": [
+                {
+                    "id": s.id,
+                    "name": s.name,
+                    "member_count": len(s.members),
+                    "speaker_id": s.speaker.id if s.speaker else None,
+                }
+                for s in self.sessions.values()
+                if s.kind == "group"
+            ],
+        }
+
+    def _flush(self) -> None:
+        notified: set[int] = set()
+        snapshots: dict[int, dict[str, Any]] = {}
+
+        def snap(session: Session) -> dict[str, Any]:
+            if session.id not in snapshots:
+                snapshots[session.id] = session.snapshot()
+            return snapshots[session.id]
+
+        touched, self._touched = self._touched, {}
+        dirty, self._dirty = self._dirty, set()
+        for client_id, reason in touched.items():
+            client = self.clients.get(client_id)
+            if client is None or not client.open:
+                continue
+            payload = snap(client.session) if client.session else None
+            self._send(client, {"type": "session", "reason": reason, "session": payload})
+            notified.add(client_id)
+        for session_id in dirty:
+            session = self.sessions.get(session_id)
+            if session is None:
+                continue
+            for member in session.members.values():
+                if member.id not in notified and member.open:
+                    self._send(member, {"type": "session", "reason": "updated", "session": snap(session)})
+        if self._roster_dirty:
+            self._roster_dirty = False
+            roster = self.roster()
+            for client in self.clients.values():
+                if client.open:
+                    self._send(client, roster)
+
+    # ------------------------------------------------------------------ UDP
+    def datagram(self, data: bytes, addr: Address) -> None:
+        try:
+            packet = decode_packet(data)
+        except PacketError as exc:
+            self.stats[f"udp_invalid_{exc.reason}"] += 1
+            return
+        if packet.type == PT_REGISTER:
+            self._register(packet, addr)
+        elif packet.type == PT_AUDIO:
+            self._relay(packet, data, addr)
+        else:
+            self.stats["udp_unexpected_type"] += 1
+
+    def _register(self, packet: Any, addr: Address) -> None:
+        client = self.clients.get(packet.client_id)
+        if client is None or not client.open or not hmac.compare_digest(packet.payload, client.udp_token):
+            self.stats["udp_register_rejected"] += 1
+            return
+        if client.udp_addr != addr:
+            log.info("client %s (%s) voice endpoint %s:%s", client.id, client.name, addr[0], addr[1])
+            client.udp_addr = addr
+            self.stats["udp_registered"] += 1
+        self._sendto(encode_packet(PT_REGISTER_ACK, client.id, sequence=packet.sequence), addr)
+
+    def _relay(self, packet: Any, data: bytes, addr: Address) -> None:
+        client = self.clients.get(packet.client_id)
+        if client is None or client.udp_addr is None or client.udp_addr != addr:
+            self.stats["audio_drop_unregistered"] += 1
+            return
+        session = client.session
+        if session is None or session.id != packet.session_id:
+            self.stats["audio_drop_wrong_session"] += 1
+            return
+        if session.speaker is not client:
+            self.stats["audio_drop_not_speaker"] += 1
+            return
+        if session.burst_id != packet.burst_id:
+            self.stats["audio_drop_stale_burst"] += 1
+            return
+        if not client.audio_bucket.take(self._clock()):
+            self.stats["audio_drop_rate_limited"] += 1
+            return
+        if not session.window.accept(packet.sequence):
+            self.stats["audio_drop_replay"] += 1
+            return
+        self.stats["audio_accepted"] += 1
+        for member in session.members.values():
+            if member is not client and member.udp_addr is not None:
+                self._sendto(data, member.udp_addr)
+                self.stats["audio_forwarded"] += 1
+
+
+def _error(code: str, message: str, fatal: bool) -> dict[str, Any]:
+    return {"type": "error", "code": code, "message": message, "fatal": fatal}

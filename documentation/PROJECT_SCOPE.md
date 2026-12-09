@@ -46,6 +46,7 @@ When all users are in one group session, both modes behave identically.
 - IPv4 sockets: TCP port 5000 (control, length-prefixed JSON) and UDP port 5001 (voice, versioned binary packets).
 - Android `AudioRecord` and `AudioTrack`; PCM signed 16-bit little-endian, mono, 16 kHz, 20 ms frames.
 - Gradle Wrapper, Git, ADB, Wireshark, and TShark for development and verification.
+- JUnit 4 and the reference `org.json` implementation as **test-only** Android dependencies (see `DECISIONS.md`).
 
 ## Exclusions
 

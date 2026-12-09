@@ -26,6 +26,9 @@ Thumbs.db
 *.keystore
 *.jks
 
+# Test recordings of received voice (NetVoice does not store voice messages)
+*.wav
+
 # Packet captures can contain unrelated network traffic
 *.pcap
 *.pcapng

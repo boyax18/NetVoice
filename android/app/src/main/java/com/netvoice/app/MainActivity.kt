@@ -1,20 +1,618 @@
 package com.netvoice.app
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.pm.PackageManager
+import android.graphics.drawable.GradientDrawable
+import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
+import android.text.InputFilter
+import android.text.InputType
+import android.text.method.DigitsKeyListener
+import android.util.TypedValue
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
+import com.netvoice.app.net.NetworkHelper
+import com.netvoice.app.protocol.Validation
+import com.netvoice.app.ui.Palette
+import com.netvoice.app.ui.actionButton
+import com.netvoice.app.ui.card
+import com.netvoice.app.ui.dp
+import com.netvoice.app.ui.horizontal
+import com.netvoice.app.ui.label
+import com.netvoice.app.ui.margins
+import com.netvoice.app.ui.pressable
+import com.netvoice.app.ui.rounded
+import com.netvoice.app.ui.vertical
 
+/**
+ * Single activity with three screens: connection (UI-01), communication selection (UI-03),
+ * and push-to-talk (UI-02). All networking/audio state lives in [NetVoiceClient].
+ */
 class MainActivity : Activity() {
+    private enum class Screen { CONNECT, LOBBY, TALK }
+
+    private lateinit var client: NetVoiceClient
+    private lateinit var container: FrameLayout
+    private var screen = Screen.CONNECT
+    private var lastSessionId: Long? = null
+    private var lastPtt = Ptt.IDLE
+    private var pendingConnect: Pair<String, String>? = null
+    private var backCallback: Any? = null
+
+    // Connection screen
+    private lateinit var connectView: View
+    private lateinit var usernameInput: EditText
+    private lateinit var hostInput: EditText
+    private lateinit var connectButton: Button
+    private lateinit var wifiText: TextView
+    private lateinit var connectError: TextView
+
+    // Selection screen
+    private lateinit var lobbyView: View
+    private lateinit var lobbyStatus: TextView
+    private lateinit var lobbyIdentity: TextView
+    private lateinit var lobbyNotice: TextView
+    private lateinit var currentCard: LinearLayout
+    private lateinit var currentText: TextView
+    private lateinit var groupList: LinearLayout
+    private lateinit var userList: LinearLayout
+
+    // Talk screen
+    private lateinit var talkView: View
+    private lateinit var talkTitle: TextView
+    private lateinit var talkSubtitle: TextView
+    private lateinit var talkMembers: TextView
+    private lateinit var talkStatus: TextView
+    private lateinit var speakerText: TextView
+    private lateinit var pttButton: TextView
+    private lateinit var voiceText: TextView
+    private lateinit var talkNotice: TextView
+    private lateinit var leaveButton: Button
+
+    private val prefs by lazy { getSharedPreferences("netvoice", MODE_PRIVATE) }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        client = NetVoiceClient.get(this)
+        volumeControlStream = AudioManager.STREAM_MUSIC
+        window.decorView.setBackgroundColor(Palette.BG)
+        container = FrameLayout(this).apply { setBackgroundColor(Palette.BG) }
+        container.setOnApplyWindowInsetsListener { v, insets -> applyInsets(v, insets) }
+        connectView = buildConnect()
+        lobbyView = buildLobby()
+        talkView = buildTalk()
+        for (view in listOf(connectView, lobbyView, talkView)) container.addView(view)
+        setContentView(container)
+        showScreen(Screen.CONNECT)
+    }
 
-        setContentView(
-            TextView(this).apply {
-                text = getString(com.netvoice.app.R.string.app_name)
-                textSize = 32f
-                gravity = Gravity.CENTER
-            },
+    override fun onStart() {
+        super.onStart()
+        client.setListener { render(it) }
+        client.onForeground()
+        refreshWifi()
+    }
+
+    override fun onStop() {
+        client.setListener(null)
+        if (!isChangingConfigurations) {
+            client.pttUp()
+            client.onBackground()
+        }
+        super.onStop()
+    }
+
+    // ------------------------------------------------------------------ insets & back
+    @Suppress("DEPRECATION")
+    private fun applyInsets(view: View, insets: WindowInsets): WindowInsets {
+        if (Build.VERSION.SDK_INT >= 30) {
+            val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime() or WindowInsets.Type.displayCutout())
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+        } else {
+            view.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
+                insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+        }
+        return insets
+    }
+
+    private fun handleBack(): Boolean = when (screen) {
+        Screen.TALK -> { showScreen(Screen.LOBBY); true }
+        Screen.LOBBY -> { moveTaskToBack(true); true }
+        Screen.CONNECT -> false
+    }
+
+    private fun updateBackHandling() {
+        if (Build.VERSION.SDK_INT < 33) return
+        val wantCallback = screen != Screen.CONNECT
+        val dispatcher = onBackInvokedDispatcher
+        if (wantCallback && backCallback == null) {
+            val callback = OnBackInvokedCallback { handleBack() }
+            dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
+            backCallback = callback
+        } else if (!wantCallback && backCallback != null) {
+            dispatcher.unregisterOnBackInvokedCallback(backCallback as OnBackInvokedCallback)
+            backCallback = null
+        }
+    }
+
+    @Deprecated("Used only below API 33")
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (!handleBack()) super.onBackPressed()
+    }
+
+    // ------------------------------------------------------------------ screens
+    private fun scrollScreen(content: View): ScrollView = ScrollView(this).apply {
+        isFillViewport = true
+        addView(content)
+        layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+    }
+
+    private fun input(hint: String, description: String): EditText = EditText(this).apply {
+        this.hint = hint
+        contentDescription = description
+        setTextColor(Palette.TEXT)
+        setHintTextColor(Palette.MUTED)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+        background = rounded(Palette.SURFACE_ALT, 10, Palette.BORDER)
+        setPadding(dp(14), dp(12), dp(14), dp(12))
+        isSingleLine = true
+        minHeight = dp(52)
+    }
+
+    private fun buildConnect(): View {
+        val root = vertical().apply { setPadding(dp(24), dp(32), dp(24), dp(24)) }
+        root.addView(label("NetVoice", 34f, Palette.TEXT, bold = true))
+        root.addView(label("Offline Wi-Fi Walkie-Talkie", 16f, Palette.MUTED).margins(bottom = 24))
+
+        val form = card()
+        form.addView(label("Username", 14f, Palette.MUTED))
+        usernameInput = input("e.g. Ana", "Username").apply {
+            filters = arrayOf(InputFilter.LengthFilter(Validation.USERNAME_MAX))
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+            imeOptions = EditorInfo.IME_ACTION_NEXT
+            setText(prefs.getString("username", ""))
+        }
+        form.addView(usernameInput.margins(top = 6, bottom = 16))
+        form.addView(label("Server IP address", 14f, Palette.MUTED))
+        hostInput = input("e.g. 192.168.1.10", "Server IP address").apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            keyListener = DigitsKeyListener.getInstance("0123456789.")
+            filters = arrayOf(InputFilter.LengthFilter(15))
+            imeOptions = EditorInfo.IME_ACTION_GO
+            setText(prefs.getString("host", ""))
+            setOnEditorActionListener { _, action, _ ->
+                if (action == EditorInfo.IME_ACTION_GO) { onConnectPressed(); true } else false
+            }
+        }
+        form.addView(hostInput.margins(top = 6, bottom = 20))
+        connectButton = actionButton("Connect", Palette.GREEN) { onConnectPressed() }
+        form.addView(connectButton)
+        root.addView(form)
+
+        connectError = label("", 15f, Palette.RED).apply { visibility = View.GONE }
+        root.addView(connectError.margins(top = 16))
+        wifiText = label("", 14f, Palette.MUTED)
+        root.addView(wifiText.margins(top = 16))
+        root.addView(
+            label(
+                "Works without internet or mobile data. The phone and the NetVoice server must be on the same " +
+                    "local network (or routed local networks). NetVoice is not encrypted; use it on trusted networks.",
+                13f, Palette.MUTED,
+            ).margins(top = 12),
         )
+        return scrollScreen(root)
+    }
+
+    private fun buildLobby(): View {
+        val root = vertical().apply { setPadding(dp(20), dp(16), dp(20), dp(20)) }
+        val header = horizontal()
+        val titles = vertical()
+        titles.addView(label("NetVoice", 22f, Palette.TEXT, bold = true))
+        lobbyIdentity = label("", 14f, Palette.MUTED)
+        titles.addView(lobbyIdentity)
+        header.addView(titles, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(actionButton("Disconnect", Palette.RED, filled = false) { client.disconnect() }.apply {
+            minWidth = dp(120)
+        })
+        root.addView(header)
+        lobbyStatus = label("", 14f, Palette.GREEN, bold = true)
+        root.addView(lobbyStatus.margins(top = 8))
+        lobbyNotice = noticeView()
+        root.addView(lobbyNotice.margins(top = 8))
+
+        currentCard = card().apply {
+            background = pressable(rounded(Palette.SURFACE_ALT, 14, Palette.BLUE))
+            isClickable = true
+            setOnClickListener { showScreen(Screen.TALK) }
+        }
+        currentText = label("", 16f, Palette.TEXT, bold = true)
+        currentCard.addView(currentText)
+        currentCard.addView(label("Tap to open push-to-talk", 13f, Palette.MUTED))
+        root.addView(currentCard.margins(top = 12))
+
+        root.addView(label("Group channels", 18f, Palette.TEXT, bold = true).margins(top = 20))
+        root.addView(label("Tap a group to join. Everyone in the group hears the speaker.", 13f, Palette.MUTED))
+        groupList = vertical()
+        root.addView(groupList.margins(top = 8))
+
+        root.addView(label("People", 18f, Palette.TEXT, bold = true).margins(top = 20))
+        root.addView(label("Tap a person for a private (one-to-one) call.", 13f, Palette.MUTED))
+        userList = vertical()
+        root.addView(userList.margins(top = 8))
+        return scrollScreen(root)
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun buildTalk(): View {
+        val root = vertical().apply { setPadding(dp(20), dp(12), dp(20), dp(20)) }
+        val header = horizontal()
+        header.addView(actionButton("◀ Channels", Palette.BLUE, filled = false) { showScreen(Screen.LOBBY) }.apply {
+            contentDescription = "Back to channels and people"
+        })
+        talkStatus = label("", 13f, Palette.GREEN, bold = true).apply { gravity = Gravity.END }
+        header.addView(talkStatus, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(header)
+
+        talkTitle = label("", 26f, Palette.TEXT, bold = true)
+        root.addView(talkTitle.margins(top = 12))
+        talkSubtitle = label("", 14f, Palette.MUTED)
+        root.addView(talkSubtitle)
+        talkMembers = label("", 14f, Palette.MUTED)
+        root.addView(talkMembers.margins(top = 4))
+
+        speakerText = label("", 20f, Palette.TEXT, bold = true).apply {
+            gravity = Gravity.CENTER
+            background = rounded(Palette.SURFACE, 14, Palette.BORDER)
+            setPadding(dp(12), dp(16), dp(12), dp(16))
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        root.addView(speakerText.margins(top = 16))
+
+        val size = minOf(dp(240), (resources.displayMetrics.widthPixels * 0.62).toInt())
+        pttButton = label("HOLD\nTO TALK", 22f, Palette.TEXT, bold = true).apply {
+            gravity = Gravity.CENTER
+            isClickable = true
+            isFocusable = true
+            contentDescription = "Push to talk. Press and hold to speak, release to listen."
+            setOnTouchListener { v, event -> onPttTouch(v, event) }
+        }
+        root.addView(pttButton, LinearLayout.LayoutParams(size, size).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            topMargin = dp(24)
+            bottomMargin = dp(16)
+        })
+
+        voiceText = label("", 13f, Palette.MUTED).apply { gravity = Gravity.CENTER }
+        root.addView(voiceText)
+        talkNotice = noticeView()
+        root.addView(talkNotice.margins(top = 8))
+        val spacer = View(this)
+        root.addView(spacer, LinearLayout.LayoutParams(1, 0, 1f))
+        leaveButton = actionButton("Leave channel", Palette.RED, filled = false) { client.leave() }
+        root.addView(leaveButton.margins(top = 16))
+        return scrollScreen(root)
+    }
+
+    private fun noticeView(): TextView = label("", 14f, Palette.TEXT).apply {
+        background = rounded(Palette.SURFACE_ALT, 10, Palette.AMBER)
+        setPadding(dp(12), dp(10), dp(12), dp(10))
+        visibility = View.GONE
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        setOnClickListener { client.clearNotice() }
+    }
+
+    private fun showScreen(target: Screen) {
+        screen = target
+        connectView.visibility = if (target == Screen.CONNECT) View.VISIBLE else View.GONE
+        lobbyView.visibility = if (target == Screen.LOBBY) View.VISIBLE else View.GONE
+        talkView.visibility = if (target == Screen.TALK) View.VISIBLE else View.GONE
+        updateBackHandling()
+        render(client.latest)
+    }
+
+    // ------------------------------------------------------------------ actions
+    private fun onConnectPressed() {
+        val name = Validation.username(usernameInput.text.toString())
+        val host = Validation.ipv4(hostInput.text.toString())
+        when {
+            name == null -> showConnectError("Enter a username: 1–24 letters, digits, spaces, '.', '_' or '-'.")
+            host == null -> showConnectError("Enter the server's IPv4 address, for example 192.168.1.10.")
+            else -> {
+                prefs.edit().putString("username", name).putString("host", host).apply()
+                val missing = listOf(Manifest.permission.RECORD_AUDIO, LOCAL_NETWORK)
+                    .filter { it != LOCAL_NETWORK || Build.VERSION.SDK_INT >= 37 }
+                    .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+                if (missing.isEmpty()) {
+                    client.connect(host, name)
+                } else {
+                    pendingConnect = host to name
+                    requestPermissions(missing.toTypedArray(), REQUEST_CONNECT)
+                }
+            }
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        val denied = permissions.filterIndexed { i, _ -> grantResults.getOrNull(i) != PackageManager.PERMISSION_GRANTED }
+        when (requestCode) {
+            REQUEST_CONNECT -> {
+                val target = pendingConnect ?: return
+                pendingConnect = null
+                if (LOCAL_NETWORK in denied) {
+                    showConnectError("NetVoice needs the local network permission to reach the server on this Wi-Fi. " +
+                        "Allow it and press Connect again.")
+                    return
+                }
+                client.connect(target.first, target.second)
+                if (Manifest.permission.RECORD_AUDIO in denied) {
+                    client.notice("Microphone permission denied: you can listen but not talk.")
+                }
+            }
+            REQUEST_MIC -> if (Manifest.permission.RECORD_AUDIO in denied) {
+                client.notice(
+                    if (shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) {
+                        "Microphone permission is required to talk."
+                    } else {
+                        "Microphone permission is blocked. Enable it in Settings › Apps › NetVoice › Permissions."
+                    },
+                )
+            } else {
+                client.notice("Microphone allowed. Press and hold to talk.")
+            }
+        }
+    }
+
+    private fun onPttTouch(view: View, event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_MIC)
+                    return true
+                }
+                // Keep the enclosing ScrollView from stealing the gesture (which would cancel PTT mid-sentence).
+                view.parent?.requestDisallowInterceptTouchEvent(true)
+                view.isPressed = true
+                client.pttDown()
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                view.isPressed = false
+                client.pttUp()
+                if (event.actionMasked == MotionEvent.ACTION_UP) view.performClick()
+            }
+        }
+        return true
+    }
+
+    private fun showConnectError(text: String) {
+        connectError.text = text
+        connectError.visibility = View.VISIBLE
+    }
+
+    private fun refreshWifi() {
+        val wifi = NetworkHelper.wifi(this)
+        wifiText.text = when {
+            wifi.network == null -> "Wi-Fi: not connected. Connect this phone to the local Wi-Fi network."
+            wifi.address != null -> "Wi-Fi: connected · this phone is ${wifi.address}"
+            else -> "Wi-Fi: connected"
+        }
+        wifiText.setTextColor(if (wifi.network == null) Palette.AMBER else Palette.MUTED)
+    }
+
+    // ------------------------------------------------------------------ rendering
+    private fun render(state: UiState) {
+        val online = state.link == Link.CONNECTED || state.link == Link.RECONNECTING
+        if (online) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
+        // Navigation driven by session changes
+        val sessionId = state.session?.id
+        if (!online && screen != Screen.CONNECT) {
+            showScreen(Screen.CONNECT)
+            return
+        }
+        if (online && screen == Screen.CONNECT) {
+            showScreen(if (sessionId != null) Screen.TALK else Screen.LOBBY)
+            return
+        }
+        if (sessionId != lastSessionId) {
+            lastSessionId = sessionId
+            if (online) {
+                showScreen(if (sessionId != null) Screen.TALK else Screen.LOBBY)
+                return
+            }
+        }
+
+        renderConnect(state)
+        if (online) {
+            renderLobby(state)
+            renderTalk(state)
+        }
+        if (state.ptt != lastPtt) {
+            if (state.ptt == Ptt.TALKING) pttButton.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            lastPtt = state.ptt
+        }
+    }
+
+    private fun renderConnect(state: UiState) {
+        val connecting = state.link == Link.CONNECTING
+        connectButton.isEnabled = !connecting
+        connectButton.text = if (connecting) "Connecting…" else "Connect"
+        connectButton.alpha = if (connecting) 0.6f else 1f
+        val error = state.error
+        if (error != null && state.link == Link.DISCONNECTED) showConnectError(error)
+        else if (connecting) connectError.visibility = View.GONE
+        else if (state.notice != null && state.link == Link.DISCONNECTED) showConnectError(state.notice)
+        refreshWifi()
+    }
+
+    private fun statusLine(state: UiState): Pair<String, Int> = when (state.link) {
+        Link.CONNECTED -> "● Connected" to Palette.GREEN
+        Link.RECONNECTING -> (state.error ?: "Reconnecting…") to Palette.AMBER
+        Link.CONNECTING -> "Connecting…" to Palette.AMBER
+        Link.DISCONNECTED -> "Disconnected" to Palette.RED
+    }
+
+    private fun renderNotice(view: TextView, text: String?) {
+        view.text = text.orEmpty()
+        view.visibility = if (text.isNullOrEmpty()) View.GONE else View.VISIBLE
+    }
+
+    private fun renderLobby(state: UiState) {
+        lobbyIdentity.text = "${state.username} · server ${state.host}"
+        val (status, color) = statusLine(state)
+        lobbyStatus.text = status
+        lobbyStatus.setTextColor(color)
+        renderNotice(lobbyNotice, state.notice)
+
+        val session = state.session
+        currentCard.visibility = if (session != null) View.VISIBLE else View.GONE
+        if (session != null) {
+            currentText.text = if (session.isDirect) "In private call: ${session.name}"
+            else "In group: ${session.name} · ${session.members.size} member(s)"
+        }
+
+        groupList.removeAllViews()
+        for (group in state.groups) {
+            val speaker = group.speakerId?.let { id -> state.users.firstOrNull { it.id == id }?.name }
+            val detail = buildString {
+                append("${group.memberCount} member(s)")
+                if (speaker != null) append(" · $speaker speaking")
+            }
+            val current = session?.id == group.id
+            groupList.addView(
+                row(group.name, detail, if (speaker != null) Palette.RED else if (current) Palette.BLUE else null, current) {
+                    if (current) showScreen(Screen.TALK) else client.joinGroup(group.id)
+                }.margins(bottom = 8),
+            )
+        }
+
+        userList.removeAllViews()
+        val others = state.users.filter { it.id != state.selfId }
+        if (others.isEmpty()) {
+            userList.addView(label("No other users are connected yet.", 14f, Palette.MUTED))
+        }
+        for (user in others) {
+            val group = state.groups.firstOrNull { it.id == user.sessionId }
+            val inMyCall = session?.isDirect == true && session.members.any { it.id == user.id }
+            val detail = when {
+                user.speaking -> "Speaking"
+                inMyCall -> "In a private call with you"
+                group != null -> "In ${group.name}"
+                user.sessionId != null -> "In a private call"
+                else -> "Available"
+            }
+            val accent = when {
+                user.speaking -> Palette.RED
+                inMyCall -> Palette.BLUE
+                else -> null
+            }
+            userList.addView(
+                row(user.name, detail, accent, inMyCall) {
+                    if (inMyCall) showScreen(Screen.TALK) else client.call(user.id)
+                }.apply { contentDescription = "${user.name}, $detail. Tap for a private call." }.margins(bottom = 8),
+            )
+        }
+    }
+
+    private fun row(title: String, detail: String, accent: Int?, selected: Boolean, onClick: () -> Unit): View {
+        val row = horizontal().apply {
+            background = pressable(rounded(if (selected) Palette.SURFACE_ALT else Palette.SURFACE, 12,
+                if (selected) Palette.BLUE else Palette.BORDER))
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            minimumHeight = dp(60)
+            isClickable = true
+            setOnClickListener { onClick() }
+        }
+        val dot = View(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(accent ?: Palette.GREEN)
+            }
+        }
+        row.addView(dot, LinearLayout.LayoutParams(dp(10), dp(10)).apply { rightMargin = dp(14) })
+        val texts = vertical()
+        texts.addView(label(title, 17f, Palette.TEXT, bold = true))
+        texts.addView(label(detail, 14f, accent ?: Palette.MUTED))
+        row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(label("›", 24f, Palette.MUTED))
+        return row
+    }
+
+    private fun renderTalk(state: UiState) {
+        val (status, color) = statusLine(state)
+        talkStatus.text = status
+        talkStatus.setTextColor(color)
+        val session = state.session
+        if (session == null) {
+            talkTitle.text = "No channel selected"
+            talkSubtitle.text = "Go back and choose a group or a person."
+            talkMembers.text = ""
+            speakerText.text = "—"
+            leaveButton.visibility = View.GONE
+        } else {
+            talkTitle.text = session.name
+            talkSubtitle.text = if (session.isDirect) "Private call (one-to-one)"
+            else "Group channel · ${session.members.size} member(s)"
+            talkMembers.text = "Members: " + session.members.joinToString(", ") { if (it.id == state.selfId) "${it.name} (you)" else it.name }
+            leaveButton.visibility = View.VISIBLE
+            leaveButton.text = if (session.isDirect) "End private call" else "Leave channel"
+        }
+        val speakerId = session?.speakerId
+        val selfSpeaking = state.ptt == Ptt.TALKING || (speakerId != null && speakerId == state.selfId)
+        when {
+            selfSpeaking -> { speakerText.text = "You are talking"; speakerText.setTextColor(Palette.RED) }
+            speakerId != null -> { speakerText.text = "🔊 ${session.speakerName ?: "Someone"} is speaking"; speakerText.setTextColor(Palette.GREEN) }
+            session != null -> { speakerText.text = "Channel clear"; speakerText.setTextColor(Palette.MUTED) }
+        }
+
+        val busy = speakerId != null && speakerId != state.selfId
+        val (text, fill) = when {
+            state.ptt == Ptt.TALKING -> "TALKING\nrelease to listen" to Palette.RED
+            state.ptt == Ptt.REQUESTING -> "WAITING…" to Palette.AMBER
+            state.link != Link.CONNECTED || session == null -> "OFFLINE" to Palette.SURFACE_ALT
+            busy -> "BUSY\nlistening" to Palette.SURFACE_ALT
+            else -> "HOLD\nTO TALK" to Palette.GREEN
+        }
+        pttButton.text = text
+        pttButton.setTextColor(if (fill == Palette.SURFACE_ALT) Palette.MUTED else Palette.BG)
+        pttButton.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(fill)
+            setStroke(dp(4), if (state.ptt == Ptt.TALKING) Palette.TEXT else Palette.BORDER)
+        }
+        pttButton.contentDescription = "Push to talk, ${text.replace('\n', ' ').lowercase()}. Press and hold to speak."
+
+        voiceText.text = buildString {
+            append(if (state.voiceReady) "Voice link ready" else "Voice link connecting…")
+            if (state.floorScope == "global") append(" · one speaker at a time on this server")
+            append(" · max ${state.maxTalkMs / 1000} s per turn")
+        }
+        voiceText.setTextColor(if (state.voiceReady) Palette.MUTED else Palette.AMBER)
+        renderNotice(talkNotice, state.notice)
+    }
+
+    private companion object {
+        const val REQUEST_CONNECT = 1
+        const val REQUEST_MIC = 2
+        const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
     }
 }

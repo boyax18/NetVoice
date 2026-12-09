@@ -13,20 +13,36 @@ See `documentation/IMPLEMENTATION_TRACKER.md` for task-by-task implementation an
 - `protocol/` — protocol specification and test vectors.
 - `documentation/` — scope, workflow, tracker, environment evidence, decisions, and test report.
 
-## Build and verification
+## Run the server
 
-Run commands from `android\` on Windows:
-
-```powershell
-.\gradlew.bat --version
-.\gradlew.bat :app:dependencies
-.\gradlew.bat :app:assembleDebug
-```
-
-Run the Python foundation and its tests from the repository root:
+From the repository root (Python 3.11+ standard library only):
 
 ```powershell
 python server\main.py
+```
+
+It listens on TCP 5000 and UDP 5001 on all interfaces and prints the laptop addresses to type into the app. Options: `--groups "General,Staff,Trainees"`, `--floor session|global` (one speaker per session, or one for the whole server), `--max-talk-seconds 60`, `--max-clients 64`, `--verbose`. Stop with Ctrl+C.
+
+Simulated client for testing without a second phone (results are simulated, not physical-device evidence):
+
+```powershell
+python server\sim_client.py --server <laptop-ip> --name Laptop --group 1 --listen 30 --record phone.wav
+python server\sim_client.py --server <laptop-ip> --name Laptop --group 1 --talk-tone 3
+```
+
+## Build and test
+
+Android (from `android\`):
+
+```powershell
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
+```
+
+The APK is written to `android\app\build\outputs\apk\debug\app-debug.apk`.
+
+Python tests (from the repository root):
+
+```powershell
 python -m unittest discover -s server\tests -v
 ```
 

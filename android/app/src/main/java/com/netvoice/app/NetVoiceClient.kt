@@ -1,0 +1,531 @@
+package com.netvoice.app
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
+import com.netvoice.app.audio.AudioCapture
+import com.netvoice.app.audio.AudioPlayer
+import com.netvoice.app.audio.JitterBuffer
+import com.netvoice.app.net.ControlConnection
+import com.netvoice.app.net.NetworkHelper
+import com.netvoice.app.net.VoiceSocket
+import com.netvoice.app.protocol.Protocol
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.EOFException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketException
+import java.net.SocketTimeoutException
+
+/**
+ * NetVoice client controller. All state lives on one controller thread; network and audio threads post
+ * events to it. Each TCP connection has a generation number so callbacks from old connections are ignored.
+ * Immutable [UiState] snapshots are delivered to the UI on the main thread.
+ */
+class NetVoiceClient private constructor(private val context: Context) {
+    fun interface Listener {
+        fun onState(state: UiState)
+    }
+
+    private val handler = Handler(HandlerThread("nv-controller").apply { start() }.looper)
+    private val main = Handler(Looper.getMainLooper())
+
+    // Main thread only
+    private var listener: Listener? = null
+    var latest = UiState()
+        private set
+
+    // Controller thread only
+    private var state = UiState()
+    private var connection: ControlConnection? = null
+    private var generation = 0
+    private var voice: VoiceSocket? = null
+    private var sessionToken: String? = null
+    private var wanted = false
+    private var established = false
+    private var resumeOnForeground = false
+    private var reconnectAttempt = 0
+    private var lastGroupId: Long? = null
+    private var lastReceivedAt = 0L
+    private var fatalError: String? = null
+    private var byeReason: String? = null
+    private var pttHeld = false
+    private var grantedBurst = -1L
+    private var talkSessionId = -1L
+    private var capture: AudioCapture? = null
+    private val jitter = JitterBuffer()
+    private val player = AudioPlayer(jitter)
+    private var lastDiag = ""
+
+    // Read by the UDP receive thread
+    @Volatile private var activeSessionId = -1L
+    @Volatile private var selfId = -1L
+
+    private val reconnectRunnable = Runnable { if (wanted && state.link == Link.RECONNECTING) openConnection() }
+    private val requestTimeout = Runnable {
+        if (state.ptt == Ptt.REQUESTING) update { copy(ptt = Ptt.IDLE, notice = "No response from the server") }
+    }
+
+    // ---------------------------------------------------------------- public API (any thread)
+    fun setListener(l: Listener?) {
+        listener = l
+        l?.onState(latest)
+    }
+
+    fun connect(host: String, username: String) = handler.post { doConnect(host, username, resume = false) }
+    fun disconnect() = handler.post { userDisconnect() }
+    fun joinGroup(id: Long) = handler.post { send(JSONObject().put("type", "join").put("session_id", id)) }
+    fun call(userId: Long) = handler.post { send(JSONObject().put("type", "call").put("user_id", userId)) }
+    fun leave() = handler.post { send(JSONObject().put("type", "leave")) }
+    fun pttDown() = handler.post { onPttDown() }
+    fun pttUp() = handler.post { onPttUp() }
+    fun clearNotice() = handler.post { if (state.notice != null) update { copy(notice = null) } }
+    fun notice(text: String) = handler.post { update { copy(notice = text) } }
+
+    /** App left the foreground: no background voice. Disconnect and remember to reconnect. */
+    fun onBackground() = handler.post {
+        if (wanted) {
+            resumeOnForeground = true
+            closeConnection(sendBye = true)
+            wanted = false
+            update { copy(link = Link.DISCONNECTED, notice = "Paused while NetVoice is in the background") }
+        }
+    }
+
+    fun onForeground() = handler.post {
+        if (resumeOnForeground) {
+            resumeOnForeground = false
+            doConnect(state.host, state.username, resume = true)
+        }
+    }
+
+    // ---------------------------------------------------------------- connection lifecycle
+    private fun doConnect(host: String, username: String, resume: Boolean) {
+        closeConnection(sendBye = true)
+        wanted = true
+        established = resume
+        reconnectAttempt = 0
+        if (!resume) {
+            sessionToken = null
+            lastGroupId = null
+        }
+        update { copy(host = host, username = username, error = null, notice = null, link = Link.CONNECTING) }
+        openConnection()
+    }
+
+    private fun openConnection() {
+        val gen = ++generation
+        fatalError = null
+        byeReason = null
+        val wifi = NetworkHelper.wifi(context)
+        val conn = ControlConnection(state.host, Protocol.TCP_PORT, wifi.network, object : ControlConnection.Listener {
+            override fun onConnected(connection: ControlConnection) {
+                handler.post { if (gen == generation) onTcpConnected() }
+            }
+
+            override fun onMessage(connection: ControlConnection, message: JSONObject) {
+                handler.post { if (gen == generation) onMessage(message) }
+            }
+
+            override fun onClosed(connection: ControlConnection, error: Throwable?) {
+                handler.post { if (gen == generation) onConnectionLost(error) }
+            }
+        })
+        connection = conn
+        Log.i(TAG, "connecting to ${state.host}:${Protocol.TCP_PORT} (wifi bound=${wifi.network != null})")
+        conn.start()
+    }
+
+    private fun onTcpConnected() {
+        lastReceivedAt = SystemClock.elapsedRealtime()
+        val hello = JSONObject()
+            .put("type", "hello")
+            .put("protocol", Protocol.VERSION)
+            .put("username", state.username)
+            .put("client", "android/${BuildConfigInfo.VERSION}")
+        sessionToken?.let { hello.put("resume_token", it) }
+        send(hello)
+        scheduleHeartbeat(generation)
+    }
+
+    private fun scheduleHeartbeat(gen: Int) {
+        handler.postDelayed({
+            if (gen != generation || connection == null) return@postDelayed
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastReceivedAt > Protocol.HEARTBEAT_TIMEOUT_MS) {
+                Log.w(TAG, "heartbeat timeout")
+                onConnectionLost(SocketTimeoutException("heartbeat timeout"))
+                return@postDelayed
+            }
+            send(JSONObject().put("type", "ping").put("t", now and 0xFFFFFFFFL))
+            scheduleHeartbeat(gen)
+        }, Protocol.HEARTBEAT_INTERVAL_MS)
+    }
+
+    private fun startVoiceMonitor(gen: Int) {
+        handler.postDelayed({
+            if (gen != generation) return@postDelayed
+            val ready = voice?.isRegistered() == true
+            if (ready != state.voiceReady) update { copy(voiceReady = ready) }
+            logDiagnostics()
+            startVoiceMonitor(gen)
+        }, 1000)
+    }
+
+    private fun onConnectionLost(error: Throwable?) {
+        val wasEstablished = established
+        closeConnection(sendBye = false)
+        val fatal = fatalError
+        when {
+            fatal != null -> {
+                wanted = false
+                update { copy(link = Link.DISCONNECTED, error = fatal) }
+            }
+            byeReason == "replaced" -> {
+                wanted = false
+                update { copy(link = Link.DISCONNECTED, error = "This username was signed in again from another connection.") }
+            }
+            !wanted -> update { copy(link = Link.DISCONNECTED) }
+            !wasEstablished -> {
+                wanted = false
+                update { copy(link = Link.DISCONNECTED, error = describe(error)) }
+            }
+            else -> {
+                val delay = minOf(MAX_BACKOFF_MS, 1000L shl minOf(reconnectAttempt, 3))
+                reconnectAttempt++
+                val why = when (byeReason) {
+                    "shutdown" -> "Server stopped."
+                    "timeout" -> "Server timed out this connection."
+                    else -> describe(error)
+                }
+                Log.i(TAG, "connection lost ($why); reconnect attempt $reconnectAttempt in $delay ms")
+                update {
+                    copy(link = Link.RECONNECTING, reconnectAttempt = reconnectAttempt,
+                        error = "$why Reconnecting (attempt $reconnectAttempt)…")
+                }
+                handler.removeCallbacks(reconnectRunnable)
+                handler.postDelayed(reconnectRunnable, delay)
+            }
+        }
+    }
+
+    private fun userDisconnect() {
+        wanted = false
+        resumeOnForeground = false
+        lastGroupId = null
+        sessionToken = null
+        closeConnection(sendBye = true)
+        update { copy(link = Link.DISCONNECTED, error = null, notice = null) }
+    }
+
+    private fun closeConnection(sendBye: Boolean) {
+        handler.removeCallbacks(reconnectRunnable)
+        handler.removeCallbacks(requestTimeout)
+        stopTalking(sendRelease = false)
+        val conn = connection
+        connection = null
+        generation++
+        if (conn != null) {
+            if (sendBye) conn.finish(JSONObject().put("type", "bye")) else conn.close()
+        }
+        voice?.close()
+        voice = null
+        player.stop()
+        jitter.reset()
+        activeSessionId = -1
+        selfId = -1
+        pttHeld = false
+        state = state.copy(
+            users = emptyList(), groups = emptyList(), session = null, ptt = Ptt.IDLE,
+            voiceReady = false, selfId = null,
+        )
+    }
+
+    private fun send(message: JSONObject) {
+        val conn = connection
+        if (conn == null || state.link != Link.CONNECTED && message.optString("type") != "hello") {
+            if (message.optString("type") in USER_ACTIONS) update { copy(notice = "Not connected to the server") }
+            return
+        }
+        conn.send(message)
+    }
+
+    // ---------------------------------------------------------------- server messages
+    private fun onMessage(message: JSONObject) {
+        lastReceivedAt = SystemClock.elapsedRealtime()
+        when (message.optString("type")) {
+            "welcome" -> onWelcome(message)
+            "roster" -> onRoster(message)
+            "session" -> onSession(message)
+            "talk_granted" -> onGranted(message.getLong("session_id"), message.getLong("burst_id"))
+            "talk_denied" -> onDenied(message)
+            "talk_revoked" -> onRevoked(message.getLong("burst_id"))
+            "error" -> onServerError(message)
+            "bye" -> byeReason = message.optString("reason")
+            "pong" -> Unit
+        }
+    }
+
+    private fun onWelcome(m: JSONObject) {
+        val id = m.getLong("client_id")
+        selfId = id
+        sessionToken = m.getString("session_token")
+        established = true
+        reconnectAttempt = 0
+        val token = hexToBytes(m.getString("udp_token"))
+        val wifi = NetworkHelper.wifi(context)
+        try {
+            voice = VoiceSocket(state.host, m.getInt("udp_port"), id, token, wifi.network) { packet ->
+                if (packet.sessionId == activeSessionId && packet.clientId != selfId) {
+                    jitter.push(packet.burstId, packet.sequence, packet.payload, SystemClock.elapsedRealtime())
+                }
+            }.also { it.start() }
+        } catch (e: Exception) {
+            Log.e(TAG, "voice socket failed", e)
+            update { copy(notice = "Voice channel unavailable: ${e.message}") }
+        }
+        jitter.reset()
+        player.start()
+        Log.i(TAG, "welcome: client_id=$id floor=${m.optString("floor_scope")}")
+        update {
+            copy(
+                link = Link.CONNECTED, selfId = id, username = m.getString("username"), error = null,
+                floorScope = m.optString("floor_scope", "session"), maxTalkMs = m.optLong("max_talk_ms", 60000),
+                reconnectAttempt = 0,
+            )
+        }
+        startVoiceMonitor(generation)
+        lastGroupId?.let { send(JSONObject().put("type", "join").put("session_id", it)) }
+    }
+
+    private fun onRoster(m: JSONObject) {
+        val users = m.getJSONArray("users").objects().map {
+            User(it.getLong("id"), it.getString("name"), it.optLongOrNull("session_id"), it.optBoolean("speaking"))
+        }
+        val groups = m.getJSONArray("groups").objects().map {
+            Group(it.getLong("id"), it.getString("name"), it.getInt("member_count"), it.optLongOrNull("speaker_id"))
+        }
+        update { copy(users = users, groups = groups) }
+    }
+
+    private fun onSession(m: JSONObject) {
+        val reason = m.optString("reason")
+        val s = m.optJSONObject("session")
+        val session = s?.let {
+            SessionInfo(
+                id = it.getLong("id"),
+                kind = it.getString("kind"),
+                name = it.getString("name"),
+                members = it.getJSONArray("members").objects().map { mm -> Member(mm.getLong("id"), mm.getString("name")) },
+                speakerId = it.optLongOrNull("speaker_id"),
+                speakerName = if (it.isNull("speaker_name")) null else it.getString("speaker_name"),
+                burstId = it.optLongOrNull("burst_id"),
+            )
+        }
+        val old = state.session
+        var notice = state.notice
+        if (session?.id != old?.id) {
+            stopTalking(sendRelease = false) // leaving a session releases the floor on the server
+            activeSessionId = session?.id ?: -1
+            jitter.reset()
+            lastGroupId = if (session?.kind == "group") session.id else null
+            notice = when {
+                session == null && reason == "call_ended" -> "Private call ended"
+                session != null && reason == "call" -> "Private call: ${session.name}"
+                else -> null
+            }
+        } else if (state.ptt == Ptt.TALKING && session?.speakerId != selfId) {
+            stopTalking(sendRelease = false) // defensive: server no longer lists us as speaker
+        }
+        update { copy(session = session, notice = notice) }
+    }
+
+    private fun onServerError(m: JSONObject) {
+        val code = m.optString("code")
+        val text = when (code) {
+            "username_taken" -> "The username \"${state.username}\" is already in use."
+            "invalid_username" -> "Usernames are 1–24 letters, digits, spaces, '.', '_' or '-'."
+            "unsupported_protocol" -> "This app version does not match the server version."
+            "server_full" -> "The server is full."
+            "unknown_user" -> "That user is no longer connected."
+            "peer_busy" -> m.optString("message", "That user is busy.")
+            else -> m.optString("message", code)
+        }
+        if (m.optBoolean("fatal")) fatalError = text else update { copy(notice = text) }
+    }
+
+    // ---------------------------------------------------------------- push-to-talk
+    private fun hasMicPermission() =
+        context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    private fun onPttDown() {
+        pttHeld = true
+        val session = state.session
+        when {
+            state.link != Link.CONNECTED -> update { copy(notice = "Not connected to the server") }
+            session == null -> update { copy(notice = "Select a user or group first") }
+            !hasMicPermission() -> update { copy(notice = "Microphone permission is required to talk") }
+            state.ptt != Ptt.IDLE -> Unit
+            else -> {
+                talkSessionId = session.id
+                send(JSONObject().put("type", "talk_request").put("session_id", session.id))
+                handler.removeCallbacks(requestTimeout)
+                handler.postDelayed(requestTimeout, REQUEST_TIMEOUT_MS)
+                update { copy(ptt = Ptt.REQUESTING, notice = null) }
+            }
+        }
+    }
+
+    private fun onPttUp() {
+        pttHeld = false
+        when (state.ptt) {
+            Ptt.TALKING -> {
+                stopTalking(sendRelease = true)
+                update { copy(ptt = Ptt.IDLE) }
+            }
+            Ptt.REQUESTING -> update { copy(ptt = Ptt.IDLE) } // a late grant is released in onGranted
+            Ptt.IDLE -> Unit
+        }
+    }
+
+    private fun onGranted(sessionId: Long, burst: Long) {
+        handler.removeCallbacks(requestTimeout)
+        if (state.ptt == Ptt.TALKING && burst == grantedBurst) return // duplicate grant
+        val release = JSONObject().put("type", "talk_release").put("session_id", sessionId).put("burst_id", burst)
+        if (sessionId != state.session?.id || !pttHeld || state.ptt != Ptt.REQUESTING) {
+            send(release) // button already released or session changed
+            return
+        }
+        val v = voice
+        if (v == null) {
+            send(release)
+            update { copy(ptt = Ptt.IDLE, notice = "Voice channel unavailable") }
+            return
+        }
+        grantedBurst = burst
+        talkSessionId = sessionId
+        val gen = generation
+        val c = AudioCapture(
+            onFrame = { frame, seq -> v.sendAudio(sessionId, burst, seq, frame) },
+            onError = { msg -> handler.post { if (gen == generation) onCaptureError(msg) } },
+        )
+        if (!c.start()) {
+            grantedBurst = -1
+            send(release)
+            update { copy(ptt = Ptt.IDLE) }
+            return
+        }
+        capture = c
+        Log.i(TAG, "talking in session $sessionId burst $burst")
+        update { copy(ptt = Ptt.TALKING, notice = null) }
+    }
+
+    private fun onDenied(m: JSONObject) {
+        handler.removeCallbacks(requestTimeout)
+        if (state.ptt == Ptt.TALKING) return
+        val speaker = m.optLongOrNull("speaker_id")?.let { id -> state.users.firstOrNull { it.id == id }?.name }
+        val text = when (m.optString("reason")) {
+            "busy" -> "${speaker ?: "Someone"} is speaking. Wait until the channel is clear."
+            "global_busy" -> "${speaker ?: "Someone"} is speaking on another channel (one speaker at a time)."
+            "udp_not_registered" -> "Voice link is not ready yet. Try again in a moment."
+            else -> "You are not in this session."
+        }
+        update { copy(ptt = Ptt.IDLE, notice = text) }
+    }
+
+    private fun onRevoked(burst: Long) {
+        if (burst != grantedBurst) return
+        stopTalking(sendRelease = false)
+        update { copy(ptt = Ptt.IDLE, notice = "Talk time limit reached (${state.maxTalkMs / 1000} s)") }
+    }
+
+    private fun onCaptureError(message: String) {
+        if (state.ptt == Ptt.TALKING) {
+            stopTalking(sendRelease = true)
+            update { copy(ptt = Ptt.IDLE, notice = message) }
+        }
+    }
+
+    /** Stops capture (after its last frame is sent) and optionally releases the floor. */
+    private fun stopTalking(sendRelease: Boolean) {
+        capture?.stop()
+        capture = null
+        if (sendRelease && grantedBurst > 0) {
+            send(JSONObject().put("type", "talk_release").put("session_id", talkSessionId).put("burst_id", grantedBurst))
+        }
+        grantedBurst = -1
+        if (state.ptt == Ptt.TALKING) state = state.copy(ptt = Ptt.IDLE)
+    }
+
+    // ---------------------------------------------------------------- helpers
+    private fun logDiagnostics() {
+        val v = voice ?: return
+        val line = "udp sent=${v.sent.get()} recv=${v.received.get()} rejected=${v.rejected.get()} " +
+            "registered=${v.isRegistered()} jitter[${jitter.stats}]"
+        if (line != lastDiag) {
+            lastDiag = line
+            Log.i(TAG, "diag $line")
+        }
+    }
+
+    private inline fun update(block: UiState.() -> UiState) {
+        state = state.block()
+        val snapshot = state
+        main.post {
+            latest = snapshot
+            listener?.onState(snapshot)
+        }
+    }
+
+    private fun describe(error: Throwable?): String {
+        val host = state.host
+        val message = error?.message.orEmpty()
+        val blocked = "EPERM" in message || "EACCES" in message || "Permission denied" in message
+        return when {
+            error == null || error is EOFException -> "The server closed the connection."
+            blocked -> "Local network access was blocked. Allow NetVoice to access devices on your local network."
+            error is SocketTimeoutException -> "No response from $host:${Protocol.TCP_PORT}. Check the IP address and that both devices are on the same network."
+            error is ConnectException && "ECONNREFUSED" in message -> "Connection refused by $host. Is the NetVoice server running?"
+            error is ConnectException && ("ENETUNREACH" in message || "EHOSTUNREACH" in message) -> "Network unreachable. Connect to the Wi-Fi network first."
+            error is NoRouteToHostException -> "No route to $host. Check the Wi-Fi connection and IP address."
+            error is ConnectException -> "Cannot connect to $host: $message"
+            error is SocketException -> "Network error: $message"
+            else -> "Connection error: ${message.ifEmpty { error.javaClass.simpleName }}"
+        }
+    }
+
+    companion object {
+        private const val TAG = "NetVoice"
+        private const val MAX_BACKOFF_MS = 8000L
+        private const val REQUEST_TIMEOUT_MS = 3000L
+        private val USER_ACTIONS = setOf("join", "call", "leave", "talk_request")
+
+        @SuppressLint("StaticFieldLeak") // holds the application context only
+        @Volatile private var instance: NetVoiceClient? = null
+
+        fun get(context: Context): NetVoiceClient =
+            instance ?: synchronized(this) {
+                instance ?: NetVoiceClient(context.applicationContext).also { instance = it }
+            }
+    }
+}
+
+private fun JSONArray.objects(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }
+
+private fun JSONObject.optLongOrNull(name: String): Long? = if (!has(name) || isNull(name)) null else getLong(name)
+
+private fun hexToBytes(hex: String): ByteArray = ByteArray(hex.length / 2) {
+    ((Character.digit(hex[it * 2], 16) shl 4) or Character.digit(hex[it * 2 + 1], 16)).toByte()
+}
+
+/** Version string without depending on generated BuildConfig. */
+internal object BuildConfigInfo {
+    const val VERSION = "1.0.0"
+}
