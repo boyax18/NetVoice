@@ -18,12 +18,13 @@
 
 ## Verification gaps (update as tests are performed)
 
-See `IMPLEMENTATION_TRACKER.md` and `TEST_REPORT.md` for current status. As of Checkpoint 6 (one physical phone plus the laptop simulated client):
+See `IMPLEMENTATION_TRACKER.md` and `TEST_REPORT.md` for current status. As of Checkpoint 7 (Galaxy A17 instrumented; a second phone seen only on the server):
 
-- Speech captured through the `MIC` source has not yet been recorded from the owner (an acoustic test signal has).
-- Offline operation (router internet disconnected, mobile data off) has not been demonstrated.
+- Offline operation was shown on the A17 during a ≈52 s internet outage with no cellular service. It was not captured with TShark, and playback on the receiving phone was not instrumented.
+- Owner speech through `MIC` reached the server at −16 to −23 dBFS, but it has not been recorded by a simulated client, and the owner has not yet judged its intelligibility on the other phone. Loud speech close to the A17 peaked at full scale (possible clipping).
+- The A17 trimmed ~8% of the audio received from the second phone to bound latency; the cause (sender pacing or Wi-Fi bunching) is not yet analysed.
 - The microphone-permission denial path has not been exercised on the phone.
-- Phone-to-phone voice requires a second physical phone; one-speaker/multi-listener requires three phones; two concurrent sessions require four.
+- Two physical phones are available. Physical one-speaker/multi-listener tests need three phones and two concurrent sessions need four.
 - End-to-end latency on phones has not been measured.
 - Only 2.4 GHz (channel 7, one router) has been used. 5 GHz operation and cross-router operation have not been physically demonstrated.
 - Wi-Fi loss and roaming on the phone have not been tested (server restart, app backgrounding and explicit disconnect have).

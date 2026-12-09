@@ -19,7 +19,7 @@ Change history: on 2026-12-09 the owner authorized replacing MON-01 … MON-04 (
 | 2 — Audio engine | AUD-01 | Microphone recording | Complete: source changed to `MIC` after device testing | Partially verified [1-phone]: capture runs only while the floor is granted; with `MIC` an acoustic test signal arrives at −20 dBFS RMS without clipping. Owner speech through `MIC` not yet recorded (earlier speech through `VOICE_COMMUNICATION` was near-silent) |
 | 2 — Audio engine | AUD-02 | PCM packetization | Complete | Verified [auto]+[1-phone]: encoder matches shared vectors; phone sends 660-byte datagrams at 49.9–50 pps with contiguous sequence numbers (laptop recording and TShark) |
 | 2 — Audio engine | AUD-03 | Real-time audio playback | Complete | Verified [auto]+[1-phone]+[owner]: jitter-buffer tests; phone played simulated-client tones (150/150 frames, 0 concealed; direct call 100/100); owner heard them clearly |
-| 2 — Audio engine | AUD-04 | Phone-to-phone voice verification | Not started | Blocked: requires a second physical phone |
+| 2 — Audio engine | AUD-04 | Phone-to-phone voice verification | In progress: owner-run calls between the A17 and a second device | Partially verified [2-phone, server-side]: A17 ↔ `192.168.100.22` direct calls with voice in both directions (server log); A17 played 306/332 received frames. Intelligibility not yet confirmed by the owner; second phone not instrumented |
 | 3 — Walkie-talkie functionality | PTT-01 | Push-to-talk | Complete | Verified [auto]+[1-phone]+[owner]: floor protocol tests; press-and-hold requests, transmits only while granted, releases on lift and on touch cancel |
 | 3 — Walkie-talkie functionality | PTT-02 | Speaking permissions and timeouts | Complete | Verified [auto]: contention (5 clients → 1 grant), idempotent grant, stale release, 60 s timeout revoke, speaker disconnect release, global mode |
 | 3 — Walkie-talkie functionality | PTT-03 | Connected users and speaker status | Complete | Verified [auto]+[1-phone]+[owner]: roster/session snapshots; phone shows members, "Laptop is speaking", BUSY state and channel-clear state |
@@ -31,13 +31,13 @@ Change history: on 2026-12-09 the owner authorized replacing MON-01 … MON-04 (
 | 5 — Mobile interface | UI-01 | Connection screen | Complete | Verified [1-phone]: used to connect; username/IP validation messages; Wi-Fi address line; permission prompts |
 | 5 — Mobile interface | UI-02 | Push-to-talk communication screen | Complete | Verified [1-phone]+[owner]: session name, members, speaker, HOLD TO TALK / BUSY states, notices, leave |
 | 5 — Mobile interface | UI-03 | Communication selection interface | Complete | Verified [1-phone]: group channel list and People list; tapping General joins the group; tapping a person starts a private call (session 1000) |
-| 6 — Integration testing | TST-01 | Physical phone-to-phone communication | Not started | Not started |
-| 6 — Integration testing | TST-02 | Offline operation | Not started | Not started |
+| 6 — Integration testing | TST-01 | Physical phone-to-phone communication | In progress: owner-run calls observed | Partially verified [2-phone, server-side]: bidirectional direct sessions 1001/1003/1004 and group traffic between two physical devices; owner confirmation of audio quality pending |
+| 6 — Integration testing | TST-02 | Offline operation | Complete: owner disconnected the internet; agent analysed the logs | Verified [1-phone] (A17 instrumented): during a ≈52 s outage confirmed by Android's failing internet validation, with no cellular service, NetVoice stayed connected and 139/139 voice frames were relayed over the LAN to the other phone. No capture of the window; receiving-phone playback not instrumented |
 | 6 — Integration testing | TST-03 | Simultaneous speaking attempts | In progress: automated and single-phone parts performed | Partially verified [auto]+[1-phone]: contention tests; phone denied with `busy` while the simulated client speaks. [2-phone] competing speakers pending |
 | 6 — Integration testing | TST-04 | Packet loss and connection failures | Complete: test performed | Verified [auto]+[1-phone]: loss/invalid/replayed packet tests; phone explicit disconnect/reconnect, server restart with automatic rejoin, background/foreground resume. Wi-Fi loss/roaming not tested |
 | 6 — Integration testing | TST-05 | Wireshark analysis | Complete: 597 s TShark capture analysed | Verified [1-phone]: TCP 5000 length-prefixed JSON and UDP 5001 voice datagrams decoded (0 malformed), 50 pps, no loss on the LAN, one 3.2 s Wi-Fi stall recovered by TCP |
 | 6 — Integration testing | TST-06 | Critical defect remediation | In progress: 5 phone-found defects fixed | Partially verified: regression suites pass (Python 57, Android JVM 17) and each fix re-checked on the phone; continues through multi-phone testing |
-| 7 — Finalization | FIN-01 | Final APK compilation | Not started | Not started |
+| 7 — Finalization | FIN-01 | Final APK compilation | Complete: `release/NetVoice.apk`, versionCode 3 | Verified [1-phone]: `apksigner verify` (v2, local debug certificate), metadata checked, SHA-256 recorded, installed in place on the A17 with data and permissions preserved. To be rebuilt if two-phone testing requires a fix |
 | 7 — Finalization | FIN-02 | Technical documentation | In progress: architecture, deployment, user manual, demonstration, limitations drafted | Not verified: awaiting physical results and final APK |
 | 7 — Finalization | FIN-03 | Final demonstration | Not started | Not started |
 
@@ -82,10 +82,11 @@ Change history: on 2026-12-09 the owner authorized replacing MON-01 … MON-04 (
 - **Owner-supplied ENV-02 evidence:** Android Studio, SDK/API 37, Build-Tools 36.0.0, and a Galaxy A17 on Android 17/API 37 connected over wireless ADB at `192.168.100.64:34621`.
 - **Agent-revalidated ENV-02 evidence:** SDK metadata reports platform API `37.0` and Build-Tools `36.0.0`; ADB 37.0.3 sees serial `192.168.100.64:34621` as `device`, model `SM_A176B`; phone Wi-Fi is `192.168.100.64/24`.
 - **Agent-run Checkpoint 6 evidence (single physical phone):** Galaxy A17 at `192.168.100.64` on 2.4 GHz channel 7, laptop server at `192.168.100.46`, laptop simulated client as the second party; details in `TEST_REPORT.md`. [owner] heard playback, saw the speaker/BUSY states, and pressed PTT.
-- A second physical phone remains required for end-to-end communication tests.
+- **Checkpoint 7 evidence:** owner-performed internet outage analysed from A17 logs and the server log; second phone client "Lisa" at `192.168.100.22` (owner reports a TECNO SPARK 20) seen on the server but not instrumented.
+- A second physical phone is now available (TECNO SPARK 20). Three phones are required for physical one-speaker/multi-listener tests and four for two concurrent two-person sessions; only two are available.
 
 ## Progress
 
-Current overall implementation progress: **24/32**. Current overall verification progress: **22/32**.
+Current overall implementation progress: **26/32**. Current overall verification progress: **24/32**.
 
 Verification tasks (NET-04, AUD-04, TST-01 … TST-05, FIN-03) count as implemented only once the test has been performed.

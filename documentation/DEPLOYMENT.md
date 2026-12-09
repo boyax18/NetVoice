@@ -57,11 +57,19 @@ Never disable Windows Firewall entirely.
 
 ## 4. Install the app
 
+The ready-to-install APK is `release/NetVoice.apk` (versionCode 3, versionName 1.0.0). Check it against `release/SHA256SUMS.txt` before copying it:
+
+```powershell
+Get-FileHash release\NetVoice.apk -Algorithm SHA256
+```
+
 Copy `NetVoice.apk` to the phone and open it (allow installation from this source), or with USB/wireless debugging:
 
 ```powershell
-adb -s <serial> install NetVoice.apk
+adb -s <serial> install -r release\NetVoice.apk
 ```
+
+`-r` updates an existing installation in place and keeps its data. The APK is signed with the development laptop's Android debug certificate (SHA-256 `60afc201…d167`), so it updates builds from that laptop. It cannot update a copy signed with a different key; Android then reports a signature conflict, and the other copy would have to be uninstalled first, which deletes its data. For public distribution, sign with a private release key instead (see `DECISIONS.md`).
 
 On first connection the app asks for **Microphone** (required to talk) and, on Android 17, **local network access** (required to reach the laptop).
 

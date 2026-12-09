@@ -46,10 +46,11 @@ python server\sim_client.py --server <laptop-ip> --name Laptop --group 1 --talk-
 Android (from `android\`):
 
 ```powershell
-.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug     # debug build
+.\gradlew.bat :app:testDebugUnitTest :app:assembleRelease   # release build
 ```
 
-The APK is written to `android\app\build\outputs\apk\debug\app-debug.apk`.
+Debug APK: `android\app\build\outputs\apk\debug\app-debug.apk`. Release APK: `android\app\build\outputs\apk\release\app-release.apk`, signed with this machine's Android debug key so it updates the tested installs in place (see `documentation/DECISIONS.md`). The verified release build is committed as `release/NetVoice.apk` with its checksum in `release/SHA256SUMS.txt`.
 
 Python tests (from the repository root):
 

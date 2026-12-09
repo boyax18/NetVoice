@@ -2,6 +2,49 @@
 
 Evidence labels: **[auto]** automated/simulated clients, **[1-phone]** one physical phone, **[N-phone]** several physical phones, **[owner]** owner-supplied.
 
+## Checkpoint 7 — offline operation, second phone, final APK (2026-12-09)
+
+**Devices.** Galaxy A17 (`192.168.100.64`, ADB-instrumented) and a second NetVoice client named "Lisa" at `192.168.100.22`. The owner reports two physical phones, the Galaxy A17 and a TECNO SPARK 20; "Lisa" is assumed to be the TECNO until it is connected to ADB. The TECNO is **not instrumented**: there is no ADB access, so its app logs, build version and playback statistics are unknown. Phone times are phone clock (~4 s behind the laptop); server times are laptop clock.
+
+### Offline operation (TST-02): owner-performed, agent-analysed
+
+The owner disconnected the internet and reported "Done with the offline testing". No packet capture of this window exists: there are no new capture files on the laptop and Wireshark/TShark was not running. Evidence is from the A17's logs and the server log.
+
+| Time | Source | Evidence |
+|---|---|---|
+| phone 10:33:04.6 | A17 `WifiConnectivityMonitor` | Wi-Fi network 132 still `VALIDATED` (internet reachable) |
+| phone 10:33:06.7 | A17 `ConnectivityService` / `NetworkMonitor` | `[132 WIFI] validation failed` → `-VALIDATED`. DNS probes `ETIMEDOUT`, HTTP/HTTPS/fallback probes fail (`UnknownHostException`); `play.googleapis.com` connect timeout. Validation keeps failing at 10:33:17, :19, :23 and :42 |
+| phone 10:33:19–10:33:31 | A17 `NetVoice` | **No connection loss**, the TCP session stayed up (client 16 since 10:29:27). Bursts 26/27/28 captured from `MIC`: 38 + 35 + 66 = **139 frames**, RMS −15.8/−21.1/−22.1 dBFS |
+| 10:33:23–10:33:36 | server | Grants and releases for bursts 26–28 in General; `audio_accepted` 2728 → 2867 (+139) and `audio_forwarded` +139, i.e. every frame was relayed to the one other user (`192.168.100.22`) |
+| phone 10:33:58.3 | A17 `ConnectivityService` | `validation passed` → `+VALIDATED`. Outage observed by the phone: **≈ 52 s** |
+| — | A17 telephony | SIM present, voice/data `OUT_OF_SERVICE`, `mDataConnectionState=0` (no cellular data path). The Mobile data *setting* was still on (`mobile_data=1`) |
+
+Result: [1-phone] (A17 instrumented) NetVoice kept its control connection and relayed voice over the LAN while the Wi-Fi network had no internet and no cellular path existed. Not shown: playback on the receiving phone (not instrumented; the owner has not yet described what was heard), the TECNO's mobile-data state, and a capture of the window. The outage lasted under a minute.
+
+### Two-phone traffic seen on the server (owner-initiated, 10:22–10:30)
+
+| Evidence | Detail |
+|---|---|
+| Second client | `Lisa` from `192.168.100.22` (10:22:52 and 10:29:36), UDP endpoint registered both times |
+| Direct calls between the phones | Session 1001 (Lisa → A17): Lisa bursts 7–11 and 16–17, A17 bursts 12–15. Session 1003 (Lisa → A17): A17 bursts 18–22. Session 1004 (A17 → Lisa): A17 bursts 23–24. Session 1002 was Lisa → the laptop simulated client |
+| A17 capture (`MIC`) | 11 bursts in these calls (12–15, 18–24) at RMS −19.1 to −22.7 dBFS. Bursts 12 and 13 (11.2 s and 6.0 s), and later bursts 26 and 29, peaked at −0.1 to 0.0 dBFS, so loud close speech may clip |
+| A17 playback of Lisa | Cumulative jitter statistics for the A17 process: received 332, played 306, concealed 0, late 0, duplicate 2, **latency-trimmed 26 (~8%)**. All received audio came from Lisa. Laptop → A17 streams earlier showed no trimming, so the TECNO's send pacing or Wi-Fi bunching should be examined with a capture |
+| Background behaviour | 10:27:50–10:29:23 the A17 went to the home screen/recents several times; NetVoice disconnected on each stop and reconnected on each start, as designed (client ids 13–16); no `connection lost`, no crash. A second NetVoice copy in another Android profile on the A17 (user 95) showed permission prompts but never connected |
+
+This is server-side evidence of two physical devices exchanging voice in both directions. **Intelligibility has not been confirmed by the owner**, so AUD-04/TST-01 are not marked verified.
+
+### Final APK (FIN-01)
+
+| Check | Command/method | Result |
+|---|---|---|
+| Build | `.\gradlew.bat --no-daemon --console=plain :app:testDebugUnitTest :app:assembleRelease` | `BUILD SUCCESSFUL`; JVM tests pass. (A first attempt named the nonexistent `:app:testReleaseUnitTest` task and failed before building.) |
+| Signature | `apksigner verify --verbose --print-certs` (Build-Tools 36.0.0) | Exit 0; APK Signature Scheme v2 verified; 1 signer `CN=Android Debug, O=Android, C=US`, certificate SHA-256 `60afc2013edf2c3665ac12cc6a23887477c6281796717b24a77111b8d6add167` (this laptop's debug key, so the APK updates the tested installs in place) |
+| Metadata | `aapt dump badging` | `com.netvoice.app`, versionCode **3**, versionName 1.0.0, min SDK 26, target SDK 37, not debuggable; permissions INTERNET, ACCESS_NETWORK_STATE, RECORD_AUDIO, ACCESS_LOCAL_NETWORK |
+| Artifact | `release/NetVoice.apk` | 697,338 bytes, SHA-256 `8b12e49e007344afef1cf19917e6c194b2618ded202ea6ad79412aa569618951` (`release/SHA256SUMS.txt`) |
+| Install | `adb -s 192.168.100.64:42767 install -r` | [1-phone] `Success`; versionCode 3; `firstInstallTime 2026-12-08 22:18:35` preserved; both permissions still granted; launch `Status: ok`; connected to the server (client 18) |
+
+Test-process note: at 10:40:56 an injected "Connect" tap matched the "Disconnect" button (substring match) 3.6 s after the owner had connected by hand, which disconnected the owner. The scratch UI helper now prefers exact matches; it is not part of the product.
+
 ## Checkpoint 6 — single-phone physical verification (2026-12-09)
 
 **Setup.** One physical phone: Samsung Galaxy A17 (SM-A176B), Android 17/API 37, wireless ADB. Wi-Fi `192.168.100.64/24` on SSID `HUAWEI-2.4G-7Gqp`, 2442 MHz (2.4 GHz, channel 7). Server on the laptop at `192.168.100.46` (`python -u server\main.py --stats-interval 10`). The second party is always the **laptop simulated client** (`netvoice.simclient`), never a second phone. Results are therefore labelled **[1-phone]** (+ simulated peer) and are **not phone-to-phone verification**. Owner observations are labelled **[owner]**. The phone clock ran ~4 s behind the laptop; times below are laptop time unless marked "phone".
