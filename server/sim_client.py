@@ -23,7 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from netvoice.protocol import FRAME_BYTES, SAMPLE_RATE  # noqa: E402
+from netvoice.protocol import FRAME_BYTES, SAMPLE_RATE, TCP_PORT  # noqa: E402
 from netvoice.simclient import SimClient, frame_rms_dbfs, tone_frames  # noqa: E402
 
 
@@ -71,7 +71,7 @@ def summarize(packets: list) -> tuple[bytes, list[str]]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="NetVoice simulated client")
     parser.add_argument("--server", required=True, help="server IPv4 address")
-    parser.add_argument("--tcp-port", type=int, default=5000)
+    parser.add_argument("--tcp-port", type=int, default=TCP_PORT, help=f"server control port (default {TCP_PORT})")
     parser.add_argument("--name", default="Simulator")
     target = parser.add_mutually_exclusive_group()
     target.add_argument("--group", type=int, help="group session id to join")

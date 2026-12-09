@@ -20,6 +20,7 @@ from .protocol import (
     PT_AUDIO,
     PT_REGISTER,
     PT_REGISTER_ACK,
+    TCP_PORT,
     UDP_RECV_BUFFER,
     FrameDecoder,
     Packet,
@@ -34,7 +35,7 @@ SILENCE = bytes(FRAME_BYTES)
 
 
 class SimClient:
-    def __init__(self, host: str = "127.0.0.1", tcp_port: int = 5000, timeout: float = 5.0,
+    def __init__(self, host: str = "127.0.0.1", tcp_port: int = TCP_PORT, timeout: float = 5.0,
                  heartbeat_s: float | None = None) -> None:
         self.host = host
         self.sock = socket.create_connection((host, tcp_port), timeout=timeout)

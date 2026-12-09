@@ -565,5 +565,5 @@ private fun hexToBytes(hex: String): ByteArray = ByteArray(hex.length / 2) {
 
 /** Version string without depending on generated BuildConfig. */
 internal object BuildConfigInfo {
-    const val VERSION = "1.0.0"
+    const val VERSION = "1.1.0"
 }

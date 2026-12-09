@@ -28,6 +28,7 @@ from .protocol import (
     PT_AUDIO,
     PT_REGISTER,
     PT_REGISTER_ACK,
+    UDP_PORT,
     MessageError,
     PacketError,
     decode_packet,
@@ -142,7 +143,7 @@ class HubConfig:
     floor_scope: str = "session"  # or "global"
     max_talk_ms: int = 60000
     max_clients: int = 64
-    udp_port: int = 5001
+    udp_port: int = UDP_PORT
     heartbeat_timeout_ms: int = HEARTBEAT_TIMEOUT_MS
 
 

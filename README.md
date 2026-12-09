@@ -1,6 +1,6 @@
 # NetVoice
 
-**NetVoice: Offline Wi-Fi Walkie-Talkie Communication System** — push-to-talk voice between Android phones on a local Wi-Fi network, relayed by a Python standard-library server. It uses a native Kotlin Android app, TCP port 5000 for control, and UDP port 5001 for voice. No internet or cellular service is required.
+**NetVoice: Offline Wi-Fi Walkie-Talkie Communication System** — push-to-talk voice between Android phones on a local Wi-Fi network, relayed by a Python standard-library server. It uses a native Kotlin Android app, TCP port 6000 for control, and UDP port 6001 for voice. No internet or cellular service is required.
 
 ## Status
 
@@ -32,7 +32,7 @@ From the repository root (Python 3.11+ standard library only):
 python server\main.py
 ```
 
-It listens on TCP 5000 and UDP 5001 on all interfaces and prints the laptop addresses to type into the app. Options: `--groups "General,Staff,Trainees"`, `--floor session|global` (one speaker per session, or one for the whole server), `--max-talk-seconds 60`, `--max-clients 64`, `--verbose`. Stop with Ctrl+C.
+It listens on TCP 6000 and UDP 6001 on all interfaces (change with `--tcp-port`/`--udp-port`) and prints the laptop addresses to type into the app. Options: `--groups "General,Staff,Trainees"`, `--floor session|global` (one speaker per session, or one for the whole server), `--max-talk-seconds 60`, `--max-clients 64`, `--verbose`. Stop with Ctrl+C.
 
 Simulated client for testing without a second phone (results are simulated, not physical-device evidence):
 

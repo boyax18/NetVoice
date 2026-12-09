@@ -19,7 +19,7 @@ NetVoice sends ordinary IP packets. The band is chosen by the router and the pho
 
 ### Interconnected routers
 
-Phones may be on a different subnet from the laptop if the routers route between the subnets and allow TCP 5000 and UDP 5001 to the laptop. Phones behind NAT work as long as they can reach the laptop's address: the server learns each phone's voice endpoint from the phone's own UDP packets. The laptop must not be behind NAT relative to the phones. Cross-router operation has not been physically verified unless `TEST_REPORT.md` says so.
+Phones may be on a different subnet from the laptop if the routers route between the subnets and allow TCP 6000 and UDP 6001 to the laptop. Phones behind NAT work as long as they can reach the laptop's address: the server learns each phone's voice endpoint from the phone's own UDP packets. The laptop must not be behind NAT relative to the phones. Cross-router operation has not been physically verified unless `TEST_REPORT.md` says so.
 
 ## 2. Start the server
 
@@ -35,6 +35,7 @@ Useful options:
 
 | Option | Meaning |
 |---|---|
+| `--tcp-port 6000` / `--udp-port 6001` | Control and voice ports (these are the defaults; 5000/5001 before 2026-12-09). The app always uses TCP 6000 and learns the UDP port from the server, so change `--tcp-port` only for older 1.0.0 apps (`--tcp-port 5000`) |
 | `--groups "General,Faculty,OJT"` | Group channel names (ids 1, 2, 3 … in order) |
 | `--floor global` | Only one speaker on the whole server (strict single-channel walkie-talkie) |
 | `--max-talk-seconds 60` | Maximum time one person can hold the floor |
@@ -44,20 +45,22 @@ Stop the server with **Ctrl+C**. Connected phones show "Reconnecting" and reconn
 
 ## 3. Windows Firewall
 
-The server must accept inbound TCP 5000 and UDP 5001. When Python first listens, Windows may ask whether to allow it. Allow it **only for the network type you are using** (Private is preferred; mark the router's network as Private in Windows settings).
+The server must accept inbound TCP 6000 and UDP 6001 (or the ports given with `--tcp-port`/`--udp-port`). When Python first listens, Windows may ask whether to allow it. Allow it **only for the network type you are using** (Private is preferred; mark the router's network as Private in Windows settings).
 
 If phones cannot connect, ask the laptop owner to add narrowly scoped rules rather than disabling the firewall, for example (run as administrator, adjust the program path and subnet):
 
 ```powershell
-New-NetFirewallRule -DisplayName "NetVoice TCP" -Direction Inbound -Protocol TCP -LocalPort 5000 -Program "C:\Path\To\python.exe" -RemoteAddress LocalSubnet -Action Allow
-New-NetFirewallRule -DisplayName "NetVoice UDP" -Direction Inbound -Protocol UDP -LocalPort 5001 -Program "C:\Path\To\python.exe" -RemoteAddress LocalSubnet -Action Allow
+New-NetFirewallRule -DisplayName "NetVoice TCP" -Direction Inbound -Protocol TCP -LocalPort 6000 -Program "C:\Path\To\python.exe" -RemoteAddress LocalSubnet -Action Allow
+New-NetFirewallRule -DisplayName "NetVoice UDP" -Direction Inbound -Protocol UDP -LocalPort 6001 -Program "C:\Path\To\python.exe" -RemoteAddress LocalSubnet -Action Allow
 ```
+
+A rule that only allows `python.exe` on any port already covers 6000/6001. A rule written for the old ports (TCP 5000/UDP 5001, before 2026-12-09) must be updated or replaced; remove rules that are no longer needed.
 
 Never disable Windows Firewall entirely.
 
 ## 4. Install the app
 
-The ready-to-install APK is `release/NetVoice.apk` (versionCode 3, versionName 1.0.0). Check it against `release/SHA256SUMS.txt` before copying it:
+The ready-to-install APK is `release/NetVoice.apk` (versionCode 4, versionName 1.1.0, control port TCP 6000). Phones running 1.0.0 (versionCode 3 or lower) still use TCP 5000: update them in place with this APK, or start the server with `--tcp-port 5000` for them. Check it against `release/SHA256SUMS.txt` before copying it:
 
 ```powershell
 Get-FileHash release\NetVoice.apk -Algorithm SHA256
@@ -78,9 +81,9 @@ On first connection the app asks for **Microphone** (required to talk) and, on A
 | Symptom | Check |
 |---|---|
 | "Connection refused" | The server is not running, or the wrong IP was entered |
-| "No response from …" | Phone and laptop are not on the same network, the IP is wrong, or the firewall blocks TCP 5000 |
+| "No response from …" | Phone and laptop are not on the same network, the IP is wrong, or the firewall blocks TCP 6000 |
 | "Local network access was blocked" | Allow the permission in Settings › Apps › NetVoice › Permissions |
-| Connected, but "Voice link connecting…" stays | UDP 5001 is blocked by the firewall or router |
+| Connected, but "Voice link connecting…" stays | UDP 6001 is blocked by the firewall or router |
 | "Username already in use" | Choose another name, or wait 15 s after a phone dropped off |
 | Audio choppy | Move closer to the router; reduce other heavy Wi-Fi traffic |
 
@@ -88,4 +91,4 @@ On first connection the app asks for **Microphone** (required to talk) and, on A
 
 - Server statistics are logged every 30 s (`--stats-interval`), including accepted/forwarded audio and rejected packets by reason.
 - Phone diagnostics: `adb logcat -s NetVoice:I NetVoiceUdp:W NetVoiceCapture:I` shows connection events and voice counters.
-- Wireshark/TShark: display filter `tcp.port == 5000 || udp.port == 5001`.
+- Wireshark/TShark: display filter `tcp.port == 6000 || udp.port == 6001`. Wireshark registers TCP 6000 as the X11 port, so add Decode As › TCP port 6000 › none/data (TShark: `-d tcp.port==6000,data -d udp.port==6001,data`) to read the NetVoice frames as raw bytes.

@@ -25,7 +25,7 @@ class RegistryTests(unittest.TestCase):
         welcome = self.h.last(a, "welcome")
         self.assertEqual(welcome["client_id"], a.id)
         self.assertEqual(welcome["protocol"], 1)
-        self.assertEqual(welcome["udp_port"], 5001)
+        self.assertEqual(welcome["udp_port"], 6001)
         self.assertEqual(len(welcome["udp_token"]), 16)
         self.assertEqual(len(welcome["session_token"]), 32)
         self.assertEqual(welcome["floor_scope"], "session")

@@ -4,9 +4,9 @@
 
 ```
   Phone A (Kotlin app)                  Laptop (Python server)                 Phone B, C … (Kotlin app)
- ┌───────────────────────┐   TCP 5000   ┌────────────────────────┐  TCP 5000   ┌───────────────────────┐
+ ┌───────────────────────┐   TCP 6000   ┌────────────────────────┐  TCP 6000   ┌───────────────────────┐
  │ UI ─ NetVoiceClient ──┼─────JSON─────┼► Hub (users, sessions, ◄┼────JSON─────┼── NetVoiceClient ─ UI │
- │ AudioRecord → UDP  ───┼──UDP 5001───►│  floor, relay rules)   │──UDP 5001──►│ UDP → jitter → Track  │
+ │ AudioRecord → UDP  ───┼──UDP 6001───►│  floor, relay rules)   │──UDP 6001──►│ UDP → jitter → Track  │
  └───────────────────────┘   (voice)    └────────────────────────┘   (voice)   └───────────────────────┘
                  all over an existing Wi-Fi router (2.4 GHz or 5 GHz); no internet required
 ```

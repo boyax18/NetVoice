@@ -11,7 +11,7 @@
 - **Private calls connect without acceptance.** A user already in a private call, or currently speaking, is reported as busy.
 - **In-memory server.** A server restart clears sessions; phones reconnect and rejoin their last group, but private calls are not restored.
 - **Simple loss concealment.** An isolated lost frame is replaced by an attenuated copy of the previous frame; longer gaps are skipped.
-- **Reachability.** The laptop must be reachable from the phones (not behind NAT from their side), and TCP 5000/UDP 5001 must be allowed by its firewall and any routers in between.
+- **Reachability.** The laptop must be reachable from the phones (not behind NAT from their side), and TCP 6000/UDP 6001 must be allowed by its firewall and any routers in between.
 - **Reconnection delay.** After a server restart or network loss, retries back off 1, 2, 4, 8, 8 … s. If the laptop firewall silently drops connection attempts while the server is down, each attempt also waits 5 s, so recovery after the server returns can take up to ~13 s (7.4 s measured on the A17).
 - **Microphone source varies by phone.** NetVoice records from `MIC` (no echo cancellation or noise suppression), because on the Galaxy A17 `VOICE_COMMUNICATION` was about 40 dB quieter. Levels on other phones are untested. Hold the phone 10–30 cm from the mouth.
 - **Wi-Fi stalls.** On a busy 2.4 GHz network the phone's Wi-Fi can pause for seconds (one ~3.2 s downlink stall observed in 10 minutes). To keep latency bounded, the jitter buffer drops audio that arrives too late or piles up after a stall, so words spoken during a stall can be lost.

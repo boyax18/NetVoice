@@ -13,6 +13,8 @@ from .protocol import (
     HELLO_TIMEOUT_S,
     LENGTH_PREFIX,
     MAX_CLIENT_FRAME,
+    TCP_PORT,
+    UDP_PORT,
     FrameError,
     check_frame_length,
     encode_frame,
@@ -28,8 +30,8 @@ EXTRA_PENDING_CONNECTIONS = 16
 @dataclass
 class ServerConfig:
     host: str = "0.0.0.0"
-    tcp_port: int = 5000
-    udp_port: int = 5001
+    tcp_port: int = TCP_PORT
+    udp_port: int = UDP_PORT
     hub: HubConfig | None = None
     stats_interval_s: float = 0.0
 

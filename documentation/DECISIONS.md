@@ -65,3 +65,13 @@ ENV-03 ended at project initialization. Later tasks were authorized on 2026-12-0
 | Reconnect attempt number captured in a local before `update {}` | Defect: inside the `UiState` receiver lambda, `reconnectAttempt` resolved to the stale `UiState` property, so the UI always showed "attempt 0". |
 | Release build type signed with the local Android debug key; minification off | Produces a demonstration APK that installs as an in-place update over the tested debug build without creating or storing a release keystore. Not suitable for store distribution. Minification is off so the release build behaves exactly like the tested code. |
 | Single-phone tests use the laptop simulated client as the second party | Only one physical phone is available. Results are labelled [1-phone] + simulated peer and are not presented as phone-to-phone verification. |
+
+## Default port change (2026-12-09)
+
+| Decision | Rationale |
+|---|---|
+| Default ports changed from TCP 5000/UDP 5001 to **TCP 6000/UDP 6001** (owner request) | Before the change, `Get-NetTCPConnection`/`Get-NetUDPEndpoint` showed nothing on 6000/6001, and `netsh int ipv4 show excludedportrange` showed that neither port was reserved. The existing Windows Firewall rules allow `python.exe` inbound on any port, so no firewall change was needed on the development laptop. |
+| One source of truth per language: `server/netvoice/protocol.py` `TCP_PORT`/`UDP_PORT` (used by `ServerConfig`, `HubConfig`, `SimClient`, `main.py`, `sim_client.py`) and Android `Protocol.TCP_PORT` | Removes duplicate literals that could drift. Tests check every default against these constants (`test_main.py`) and the Android constant (`ProtocolTest`). |
+| Protocol version stays **1** | Ports are not part of the wire format: the frames, packets and test vectors are unchanged, and the client learns the UDP port from `welcome.udp_port`. |
+| App version 1.1.0 (versionCode 4), same signing certificate | The Android app only hard-codes the control port, so a 1.0.0 app (versionCode ≤ 3) cannot reach a server on the new default. Phones must be updated in place with the new APK, or the server can be started with `--tcp-port 5000` for old apps (UDP then follows `--udp-port`, announced in `welcome`). |
+| Wireshark analysis uses Decode As for TCP 6000 | Wireshark assigns TCP 6000 to the X11 dissector, which misreads NetVoice frames. `-d tcp.port==6000,data -d udp.port==6001,data` shows the raw payload. |

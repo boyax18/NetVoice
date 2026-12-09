@@ -2,7 +2,7 @@
 
 Usage (from the repository root):
 
-    python server\\main.py [--host 0.0.0.0] [--tcp-port 5000] [--udp-port 5001]
+    python server\\main.py [--host 0.0.0.0] [--tcp-port 6000] [--udp-port 6001]
                           [--groups "General,Staff,Trainees"] [--floor session|global]
                           [--max-talk-seconds 60] [--max-clients 64] [--verbose]
 """
@@ -20,14 +20,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from netvoice import __version__  # noqa: E402
 from netvoice.hub import HubConfig  # noqa: E402
+from netvoice.protocol import TCP_PORT, UDP_PORT  # noqa: E402
 from netvoice.server import NetVoiceServer, ServerConfig  # noqa: E402
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="netvoice-server", description="NetVoice offline walkie-talkie relay server")
     parser.add_argument("--host", default="0.0.0.0", help="IPv4 address to bind (default: all interfaces)")
-    parser.add_argument("--tcp-port", type=int, default=5000)
-    parser.add_argument("--udp-port", type=int, default=5001)
+    parser.add_argument("--tcp-port", type=int, default=TCP_PORT, help=f"control port (default {TCP_PORT})")
+    parser.add_argument("--udp-port", type=int, default=UDP_PORT, help=f"voice port (default {UDP_PORT})")
     parser.add_argument("--groups", default="General,Staff,Trainees", help="comma-separated group channel names")
     parser.add_argument("--floor", choices=("session", "global"), default="session",
                         help="speaking restriction: one speaker per session (default) or one for the whole server")

@@ -8,8 +8,8 @@ from dataclasses import dataclass
 from typing import Any
 
 PROTOCOL_VERSION = 1
-TCP_PORT = 5000
-UDP_PORT = 5001
+TCP_PORT = 6000  # default control port (changed from 5000 on 2026-12-09)
+UDP_PORT = 6001  # default voice port (changed from 5001 on 2026-12-09)
 
 # TCP framing
 MAX_CLIENT_FRAME = 8192

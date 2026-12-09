@@ -8,7 +8,8 @@ import java.nio.ByteOrder
 /** NetVoice protocol v1 (normative spec: protocol/README.md). */
 object Protocol {
     const val VERSION = 1
-    const val TCP_PORT = 5000
+    /** Default server control port (5000 before 2026-12-09). The UDP voice port comes from `welcome.udp_port`. */
+    const val TCP_PORT = 6000
     const val MAX_CLIENT_FRAME = 8192
     const val MAX_SERVER_FRAME = 65536
 

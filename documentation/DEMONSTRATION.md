@@ -16,8 +16,8 @@ Use this procedure for the final demonstration (FIN-03). Record each step's actu
 1. Router powered, **WAN/internet cable unplugged**. Show the router's internet light/status as offline.
 2. Laptop and phones on the router's Wi-Fi. On phones, turn **mobile data off** and show airplane-mode-with-Wi-Fi or the status bar without a cellular data icon.
 3. Show the band in each phone's Wi-Fi details (2.4 GHz or 5 GHz) and note it.
-4. Start the server: `python server\main.py`. Point out TCP 5000/UDP 5001 and the laptop IP.
-5. Optional: start Wireshark on the laptop's Wi-Fi adapter with filter `tcp.port == 5000 || udp.port == 5001`.
+4. Start the server: `python server\main.py`. Point out TCP 6000/UDP 6001 and the laptop IP.
+5. Optional: start Wireshark on the laptop's Wi-Fi adapter with filter `tcp.port == 6000 || udp.port == 6001`. Wireshark registers TCP 6000 as the X11 port, so add Decode As › TCP port 6000 › none/data (TShark: `-d tcp.port==6000,data -d udp.port==6001,data`) to read the NetVoice frames as raw bytes.
 
 ## Steps
 
@@ -32,7 +32,7 @@ Use this procedure for the final demonstration (FIN-03). Record each step's actu
 | 7 | (4 phones) B and D join **Staff** while A↔C talk | Both sessions can speak at the same time; no cross-talk |
 | 8 | A holds PTT and closes the app or turns off Wi-Fi | Others see the speaker cleared within 15 s; they can talk again |
 | 9 | Stop the server (Ctrl+C), wait, start it again | Phones show "Reconnecting", then reconnect and rejoin their group |
-| 10 | In Wireshark, show TCP 5000 JSON control frames and UDP 5001 voice datagrams (660 bytes, ~50/s per speaker) | Control and voice traffic visible on the local network only |
+| 10 | In Wireshark, show TCP 6000 JSON control frames and UDP 6001 voice datagrams (660 bytes, ~50/s per speaker) | Control and voice traffic visible on the local network only |
 | 11 | (Optional) Start with `--floor global` and repeat step 7 | Only one speaker on the whole server |
 
 ## Statements to make accurately

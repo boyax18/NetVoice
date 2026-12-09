@@ -7,8 +7,8 @@ This is the normative specification for the NetVoice control and voice protocols
 | Item | Value |
 |---|---|
 | Network | IPv4 only; server address entered manually |
-| Control | TCP port **5000**, length-prefixed UTF-8 JSON |
-| Voice | UDP port **5001**, versioned binary packets |
+| Control | TCP port **6000** (default; server `--tcp-port`), length-prefixed UTF-8 JSON |
+| Voice | UDP port **6001** (default; server `--udp-port`, announced to clients in `welcome.udp_port`), versioned binary packets |
 | Protocol version | `1` (JSON `protocol` field and UDP header `version` byte) |
 | Audio | PCM signed 16-bit **little-endian**, mono, 16 000 Hz, 20 ms frames = 320 samples = **640 bytes**, 50 packets/s, 256 kbps payload |
 | Authority | The server decides session membership, speaking permission, and forwarding |
@@ -184,7 +184,7 @@ TALKING ──talk_request from the speaker─────► talk_granted again
 
 ```
 C→S  {"type":"hello","protocol":1,"username":"Ana"}
-S→C  {"type":"welcome","protocol":1,"client_id":3,"udp_port":5001,"udp_token":"9f1c…","session_token":"…",…}
+S→C  {"type":"welcome","protocol":1,"client_id":3,"udp_port":6001,"udp_token":"9f1c…","session_token":"…",…}
 S→C  {"type":"roster","users":[{"id":3,"name":"Ana","session_id":null,"speaking":false}],"groups":[…]}
 C→S  UDP REGISTER(client_id=3, token)      S→C  UDP REGISTER_ACK(client_id=3)
 C→S  {"type":"join","session_id":1}
@@ -210,4 +210,4 @@ From `test_vectors.json` (hex):
 
 ## 8. Diagnostics and capture
 
-Use the Wireshark display filter `tcp.port == 5000 || udp.port == 5001`. Each AUDIO datagram is 660 bytes of UDP payload (688 bytes at the IP layer), about 275 kbps per stream at the IP layer; the server sends one copy per listener.
+Use the Wireshark display filter `tcp.port == 6000 || udp.port == 6001`. Wireshark registers TCP 6000 as the X11 port, so add Decode As › TCP port 6000 › none/data (TShark: `-d tcp.port==6000,data -d udp.port==6001,data`) to read the NetVoice frames as raw bytes. Each AUDIO datagram is 660 bytes of UDP payload (688 bytes at the IP layer), about 275 kbps per stream at the IP layer; the server sends one copy per listener.

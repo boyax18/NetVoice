@@ -3,6 +3,7 @@ package com.netvoice.app
 import com.netvoice.app.protocol.Framing
 import com.netvoice.app.protocol.PacketCodec
 import com.netvoice.app.protocol.PacketException
+import com.netvoice.app.protocol.Protocol
 import com.netvoice.app.protocol.Validation
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
@@ -104,6 +105,12 @@ class ProtocolTest {
     @Test(expected = IOException::class)
     fun oversizedFrameRejected() {
         Framing.read(DataInputStream(ByteArrayInputStream(byteArrayOf(0, 1, 0, 1))))
+    }
+
+    @Test
+    fun defaultControlPortMatchesServer() {
+        // server/netvoice/protocol.py TCP_PORT; the UDP port is learned from welcome.udp_port.
+        assertEquals(6000, Protocol.TCP_PORT)
     }
 
     @Test
