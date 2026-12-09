@@ -39,6 +39,7 @@ class NetVoiceClient private constructor(private val context: Context) {
 
     // Main thread only
     private var listener: Listener? = null
+    private var startedActivities = 0
     var latest = UiState()
         private set
 
@@ -63,6 +64,7 @@ class NetVoiceClient private constructor(private val context: Context) {
     private val jitter = JitterBuffer()
     private val player = AudioPlayer(jitter)
     private var lastDiag = ""
+    private var busyNotice: String? = null
 
     // Read by the UDP receive thread
     @Volatile private var activeSessionId = -1L
@@ -73,11 +75,30 @@ class NetVoiceClient private constructor(private val context: Context) {
         if (state.ptt == Ptt.REQUESTING) update { copy(ptt = Ptt.IDLE, notice = "No response from the server") }
     }
 
-    // ---------------------------------------------------------------- public API (any thread)
-    fun setListener(l: Listener?) {
+    // ---------------------------------------------------------------- activity lifecycle (main thread)
+    /**
+     * Called from Activity.onStart. Several activity instances can briefly overlap (for example when a
+     * notification relaunches the task), so the newest started instance owns the listener and the client
+     * is "in the foreground" while at least one instance is started.
+     */
+    fun activityStarted(l: Listener) {
+        startedActivities++
         listener = l
-        l?.onState(latest)
+        l.onState(latest)
+        if (startedActivities == 1) onForeground()
     }
+
+    /** Called from Activity.onStop. Only clears the listener if this instance still owns it. */
+    fun activityStopped(l: Listener, changingConfigurations: Boolean) {
+        if (listener === l) listener = null
+        startedActivities = maxOf(0, startedActivities - 1)
+        if (startedActivities == 0 && !changingConfigurations) {
+            pttUp()
+            onBackground()
+        }
+    }
+
+    // ---------------------------------------------------------------- public API (any thread)
 
     fun connect(host: String, username: String) = handler.post { doConnect(host, username, resume = false) }
     fun disconnect() = handler.post { userDisconnect() }
@@ -90,7 +111,7 @@ class NetVoiceClient private constructor(private val context: Context) {
     fun notice(text: String) = handler.post { update { copy(notice = text) } }
 
     /** App left the foreground: no background voice. Disconnect and remember to reconnect. */
-    fun onBackground() = handler.post {
+    private fun onBackground() = handler.post {
         if (wanted) {
             resumeOnForeground = true
             closeConnection(sendBye = true)
@@ -99,7 +120,7 @@ class NetVoiceClient private constructor(private val context: Context) {
         }
     }
 
-    fun onForeground() = handler.post {
+    private fun onForeground() = handler.post {
         if (resumeOnForeground) {
             resumeOnForeground = false
             doConnect(state.host, state.username, resume = true)
@@ -108,6 +129,11 @@ class NetVoiceClient private constructor(private val context: Context) {
 
     // ---------------------------------------------------------------- connection lifecycle
     private fun doConnect(host: String, username: String, resume: Boolean) {
+        val active = state.link == Link.CONNECTED || state.link == Link.CONNECTING || state.link == Link.RECONNECTING
+        if (!resume && wanted && active && host == state.host && username.equals(state.username, ignoreCase = true)) {
+            update { copy() } // already connected/connecting to this server as this user: just republish state
+            return
+        }
         closeConnection(sendBye = true)
         wanted = true
         established = resume
@@ -199,16 +225,17 @@ class NetVoiceClient private constructor(private val context: Context) {
             }
             else -> {
                 val delay = minOf(MAX_BACKOFF_MS, 1000L shl minOf(reconnectAttempt, 3))
-                reconnectAttempt++
+                // Local copy: inside update {} the UiState receiver's own reconnectAttempt would shadow the field.
+                val attempt = ++reconnectAttempt
                 val why = when (byeReason) {
                     "shutdown" -> "Server stopped."
                     "timeout" -> "Server timed out this connection."
                     else -> describe(error)
                 }
-                Log.i(TAG, "connection lost ($why); reconnect attempt $reconnectAttempt in $delay ms")
+                Log.i(TAG, "connection lost ($why); reconnect attempt $attempt in $delay ms")
                 update {
-                    copy(link = Link.RECONNECTING, reconnectAttempt = reconnectAttempt,
-                        error = "$why Reconnecting (attempt $reconnectAttempt)…")
+                    copy(link = Link.RECONNECTING, reconnectAttempt = attempt,
+                        error = "$why Reconnecting (attempt $attempt)…")
                 }
                 handler.removeCallbacks(reconnectRunnable)
                 handler.postDelayed(reconnectRunnable, delay)
@@ -312,7 +339,17 @@ class NetVoiceClient private constructor(private val context: Context) {
         val groups = m.getJSONArray("groups").objects().map {
             Group(it.getLong("id"), it.getString("name"), it.getInt("member_count"), it.optLongOrNull("speaker_id"))
         }
-        update { copy(users = users, groups = groups) }
+        val notice = clearBusyNoticeIfIdle(users, state.session)
+        update { copy(users = users, groups = groups, notice = notice) }
+    }
+
+    /** A "someone is speaking" notice is dropped once nobody is speaking any more. Returns the notice to show. */
+    private fun clearBusyNoticeIfIdle(users: List<User>, session: SessionInfo?): String? {
+        val current = state.notice
+        if (current == null || current != busyNotice) return current
+        if (users.any { it.speaking } || session?.speakerId != null) return current
+        busyNotice = null
+        return null
     }
 
     private fun onSession(m: JSONObject) {
@@ -330,7 +367,7 @@ class NetVoiceClient private constructor(private val context: Context) {
             )
         }
         val old = state.session
-        var notice = state.notice
+        var notice = clearBusyNoticeIfIdle(state.users, session)
         if (session?.id != old?.id) {
             stopTalking(sendRelease = false) // leaving a session releases the floor on the server
             activeSessionId = session?.id ?: -1
@@ -437,6 +474,7 @@ class NetVoiceClient private constructor(private val context: Context) {
             "udp_not_registered" -> "Voice link is not ready yet. Try again in a moment."
             else -> "You are not in this session."
         }
+        busyNotice = if (m.optString("reason") in setOf("busy", "global_busy")) text else null
         update { copy(ptt = Ptt.IDLE, notice = text) }
     }
 

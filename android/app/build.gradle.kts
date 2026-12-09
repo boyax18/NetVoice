@@ -14,6 +14,16 @@ android {
         versionName = "1.0.0"
     }
 
+    buildTypes {
+        getByName("release") {
+            // Local demonstration build: signed with the machine's debug key so it installs as an in-place
+            // update over the debug build (same signature) without creating or storing a release keystore.
+            // Not suitable for store distribution. Code shrinking is off to keep behavior identical to tested builds.
+            signingConfig = signingConfigs.getByName("debug")
+            isMinifyEnabled = false
+        }
+    }
+
     testOptions {
         // android.util.Log etc. return defaults in JVM unit tests instead of throwing.
         unitTests.isReturnDefaultValues = true

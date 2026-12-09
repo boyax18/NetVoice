@@ -7,6 +7,9 @@ import android.media.MediaRecorder
 import android.os.Process
 import android.util.Log
 import com.netvoice.app.protocol.Protocol
+import kotlin.math.abs
+import kotlin.math.log10
+import kotlin.math.sqrt
 
 /**
  * Captures 16 kHz mono PCM16 microphone audio in 20 ms (640-byte) frames on a dedicated thread.
@@ -32,9 +35,14 @@ class AudioCapture(
             return false
         }
         val bufferSize = maxOf(minBuffer, Protocol.FRAME_BYTES * 8)
+        val preferred = preferredSource
+        val fallback = if (preferred == MediaRecorder.AudioSource.MIC) {
+            MediaRecorder.AudioSource.VOICE_COMMUNICATION
+        } else {
+            MediaRecorder.AudioSource.MIC
+        }
         val record = try {
-            open(MediaRecorder.AudioSource.VOICE_COMMUNICATION, bufferSize)
-                ?: open(MediaRecorder.AudioSource.MIC, bufferSize)
+            open(preferred, bufferSize) ?: open(fallback, bufferSize)
         } catch (e: SecurityException) {
             onError("Microphone permission is required to talk")
             return false
@@ -71,6 +79,9 @@ class AudioCapture(
     private fun loop(record: AudioRecord) {
         Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
         var sequence = 0
+        var peak = 0
+        var sumSquares = 0.0
+        var samples = 0L
         try {
             record.startRecording()
             if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
@@ -89,6 +100,15 @@ class AudioCapture(
                     filled += n
                 }
                 if (filled < frame.size) break // stopped mid-frame: drop the partial frame
+                var i = 0
+                while (i < frame.size) {
+                    val s = (frame[i + 1].toInt() shl 8) or (frame[i].toInt() and 0xFF)
+                    val v = s.toShort().toInt()
+                    if (abs(v) > peak) peak = abs(v)
+                    sumSquares += v.toDouble() * v
+                    samples++
+                    i += 2
+                }
                 onFrame(frame, sequence)
                 sequence = (sequence + 1) and 0xFFFF
                 framesCaptured++
@@ -100,12 +120,24 @@ class AudioCapture(
                 record.stop()
             } catch (_: IllegalStateException) {
             }
+            val sourceName = if (record.audioSource == MediaRecorder.AudioSource.MIC) "MIC" else "VOICE_COMMUNICATION"
             record.release()
-            Log.i(TAG, "capture stopped after $framesCaptured frames")
+            val rms = if (samples > 0) sqrt(sumSquares / samples) else 0.0
+            Log.i(TAG, "capture stopped after $framesCaptured frames source=$sourceName " +
+                "rms=${dbfs(rms)} dBFS peak=${dbfs(peak.toDouble())} dBFS")
         }
     }
 
-    private companion object {
-        const val TAG = "NetVoiceCapture"
+    companion object {
+        private const val TAG = "NetVoiceCapture"
+
+        /**
+         * Microphone source. MIC by default (half-duplex push-to-talk needs no echo cancellation);
+         * VOICE_COMMUNICATION is the fallback and can be selected for device diagnostics (see MainActivity).
+         */
+        @Volatile var preferredSource = MediaRecorder.AudioSource.MIC
+
+        private fun dbfs(value: Double): String =
+            if (value <= 0.0) "-inf" else "%.1f".format(20 * log10(value / 32768.0))
     }
 }

@@ -6,6 +6,7 @@ import android.app.Activity
 import android.content.pm.PackageManager
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioManager
+import android.media.MediaRecorder
 import android.os.Build
 import android.os.Bundle
 import android.text.InputFilter
@@ -28,6 +29,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import com.netvoice.app.audio.AudioCapture
 import com.netvoice.app.net.NetworkHelper
 import com.netvoice.app.protocol.Validation
 import com.netvoice.app.ui.Palette
@@ -55,6 +57,10 @@ class MainActivity : Activity() {
     private var lastPtt = Ptt.IDLE
     private var pendingConnect: Pair<String, String>? = null
     private var backCallback: Any? = null
+    private var keepScreenOn = false
+
+    // One listener object per activity instance so an older instance stopping late cannot detach a newer one.
+    private val stateListener = NetVoiceClient.Listener { render(it) }
 
     // Connection screen
     private lateinit var connectView: View
@@ -91,6 +97,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         client = NetVoiceClient.get(this)
+        applyAudioSource(intent)
         volumeControlStream = AudioManager.STREAM_MUSIC
         window.decorView.setBackgroundColor(Palette.BG)
         container = FrameLayout(this).apply { setBackgroundColor(Palette.BG) }
@@ -103,19 +110,32 @@ class MainActivity : Activity() {
         showScreen(Screen.CONNECT)
     }
 
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        applyAudioSource(intent)
+    }
+
+    /**
+     * Diagnostic microphone-source switch (not shown in the UI), persisted across launches:
+     * `adb shell am start -n com.netvoice.app/.MainActivity --es nv_audio_source mic|voice`
+     */
+    private fun applyAudioSource(intent: android.content.Intent?) {
+        val requested = intent?.getStringExtra("nv_audio_source")
+        if (requested == "mic" || requested == "voice") prefs.edit().putString("audio_source", requested).apply()
+        AudioCapture.preferredSource = when (prefs.getString("audio_source", DEFAULT_AUDIO_SOURCE)) {
+            "voice" -> MediaRecorder.AudioSource.VOICE_COMMUNICATION
+            else -> MediaRecorder.AudioSource.MIC
+        }
+    }
+
     override fun onStart() {
         super.onStart()
-        client.setListener { render(it) }
-        client.onForeground()
+        client.activityStarted(stateListener)
         refreshWifi()
     }
 
     override fun onStop() {
-        client.setListener(null)
-        if (!isChangingConfigurations) {
-            client.pttUp()
-            client.onBackground()
-        }
+        client.activityStopped(stateListener, isChangingConfigurations)
         super.onStop()
     }
 
@@ -420,8 +440,12 @@ class MainActivity : Activity() {
     // ------------------------------------------------------------------ rendering
     private fun render(state: UiState) {
         val online = state.link == Link.CONNECTED || state.link == Link.RECONNECTING
-        if (online) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // Window flag changes trigger a window relayout, so only touch the flag on transitions.
+        if (online != keepScreenOn) {
+            keepScreenOn = online
+            if (online) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
 
         // Navigation driven by session changes
         val sessionId = state.session?.id
@@ -614,5 +638,8 @@ class MainActivity : Activity() {
         const val REQUEST_CONNECT = 1
         const val REQUEST_MIC = 2
         const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
+        // MIC, not VOICE_COMMUNICATION: half-duplex PTT needs no echo cancellation, and on the Galaxy A17
+        // VOICE_COMMUNICATION captured ~40 dB lower than MIC (see DECISIONS.md, AUD-01).
+        const val DEFAULT_AUDIO_SOURCE = "mic"
     }
 }

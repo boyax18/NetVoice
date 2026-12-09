@@ -2,9 +2,54 @@
 
 Evidence labels: **[auto]** automated/simulated clients, **[1-phone]** one physical phone, **[N-phone]** several physical phones, **[owner]** owner-supplied.
 
+## Checkpoint 6 — single-phone physical verification (2026-12-09)
+
+**Setup.** One physical phone: Samsung Galaxy A17 (SM-A176B), Android 17/API 37, wireless ADB. Wi-Fi `192.168.100.64/24` on SSID `HUAWEI-2.4G-7Gqp`, 2442 MHz (2.4 GHz, channel 7). Server on the laptop at `192.168.100.46` (`python -u server\main.py --stats-interval 10`). The second party is always the **laptop simulated client** (`netvoice.simclient`), never a second phone. Results are therefore labelled **[1-phone]** (+ simulated peer) and are **not phone-to-phone verification**. Owner observations are labelled **[owner]**. The phone clock ran ~4 s behind the laptop; times below are laptop time unless marked "phone".
+
+**Installation.** `adb install -r` (in-place update) only; the app was never uninstalled and its data was never cleared. `firstInstallTime 2026-12-08 22:18:35` was preserved across every update; versionCode 2. Cold launch `TotalTime` 572 ms. Initial state: `RECORD_AUDIO` and `ACCESS_LOCAL_NETWORK` not granted.
+
+### Results
+
+| Area | Method | Result |
+|---|---|---|
+| Permissions | Connect pressed on a fresh install | [1-phone] Runtime prompts for `ACCESS_LOCAL_NETWORK` ("Allow NetVoice to find, connect to and determine the relative position of nearby devices?") and `RECORD_AUDIO`. [owner] allowed both. `dumpsys package` shows `ACCESS_LOCAL_NETWORK` protection `dangerous` (runtime). The **denial path is not verified**: in a later attempt (`pm revoke RECORD_AUDIO`), the owner tapped "While using the app" on the phone (a physical touch, without an `Inject motion` log entry) before the injected "Don't allow" tap arrived. Permission state was left as originally granted. |
+| Connection screen (UI-01) | uiautomator dumps and screenshots | [1-phone] Screen renders; empty username and `192.168.100.300` are rejected with field-specific messages; the Wi-Fi line shows the phone's address. |
+| TCP + UDP connectivity (NET-02/03/04) | App log, server log, capture | [1-phone] `connecting to 192.168.100.46:5000 (wifi bound=true)` → `welcome: client_id=1`; server: `client 1 connected as 'A17'` from `192.168.100.64:35600`, UDP voice endpoint registered 19 ms later; app diagnostics `registered=true`. Heartbeat seen in the capture (121 `ping` / 117 `pong`). |
+| Playback (AUD-03) | Laptop client sends 3 s and 1.5 s tones in General | [1-phone] Jitter statistics for a 3 s tone: received 150, played 150, concealed 0, late 0, duplicate 1. Cumulative played 675 = 150 + 7 × 75 after seven 1.5 s beeps. `audio_flinger` showed the NetVoice track active (usage MEDIA, content SPEECH) at media volume 15/15 on the speaker. [owner] heard the beeps clearly and saw "Laptop is speaking". |
+| Transmission (AUD-02) | PTT held 4 s by injected touch; laptop client records | [1-phone] Burst 5: 166/166 frames, 0 missing, 0 reordered, inter-arrival jitter 4.8 ms; sender counter rose by ~50/s. Capture: phone burst 19 at 49.9 pps, 660-byte datagrams, contiguous sequence numbers. |
+| Microphone capture (AUD-01), first build | Owner pressed PTT and spoke; laptop recorded | [1-phone]+[owner] Capture source `VOICE_COMMUNICATION`: room noise −61.5 dBFS RMS (peak −40.3); two owner speech bursts −68 dBFS (peak −51.3) and −59.4 dBFS (peak −42.2), with no speech envelope. Speech was effectively inaudible. |
+| Microphone A/B (AUD-01) | `ab_test.py`: the laptop loudspeaker plays a pulsed 800/1250 Hz signal (160 ms on / 90 ms off) while PTT is held over ADB; the source is switched with `--es nv_audio_source` | [1-phone] **Acoustic test signal, not speech.** `VOICE_COMMUNICATION`: RMS −61.0 / −59.2 dBFS, peak −37.1 / −41.2 dBFS. `MIC`: RMS −20.9 / −20.0 dBFS, peak −0.5 / −3.9 dBFS, 0 clipped samples (max 30,999). Tone on/off contrast ~30–34 dB for both, so the signal is present in both but ~40 dB lower with `VOICE_COMMUNICATION`. The default changed to `MIC`. **Owner speech with `MIC` is still to be recorded.** |
+| PTT button (PTT-01, UI-02) | Injected holds; owner presses | [1-phone] Press → `talk_request` → grant → capture → release on lift. A system pointer cancel (`ACTION_CANCEL`, logged by InputDispatcher during an injected swipe) released the floor immediately (1-frame burst 32), as designed. [owner] completed two transmission attempts and saw the BUSY state. |
+| Busy denial (PTT-02/03, TST-03 partial) | `busy_test.py`: the laptop holds the General floor for 5 s; phone PTT pressed for 1.5 s | [1-phone] Server `talk_denied_busy`; phone shows "🔊 Laptop is speaking", button "BUSY / listening", notice "Laptop is speaking. Wait until the channel is clear."; 0 audio packets from the phone. After the fix below, the notice clears when the channel is clear (verified). |
+| Direct call from the phone (UI-03, SES-01) | `direct_test.py`: phone taps "Laptop" in People | [1-phone] Direct session 1000 created with members A17 and Laptop; phone shows "A17 ↔ Laptop · Private call (one-to-one)". Laptop → phone: 100 frames received, 100 played, 0 concealed. Phone → laptop: 119 frames, sequence 0–118, all in session 1000. When the laptop left, the phone showed "Private call ended" and the server closed session 1000. |
+| Group channel (UI-03, SES-02 partial) | Tap General | [1-phone] Joins General; members and speaker shown. Multi-listener with phones still needs three phones. |
+| Disconnect / reconnect (TST-04) | Disconnect button, then Connect | [1-phone] Server logs a clean disconnect (client 7); reconnect becomes client 9 with a new UDP endpoint; rejoin of General works. |
+| Server restart (TST-04) | Stop the server process while the phone is in General; restart it 20 s later | [1-phone] Loss detected immediately (`Connection reset`); the app showed "Reconnecting (attempt n)…" with backoff 1, 2, 4, 8 s (each attempt timing out after 5 s while the port was closed). Server back up at 09:56:24.6; the phone reconnected on attempt 4 at 09:56:32.0 (7.4 s later) and **rejoined General automatically**. |
+| Background / foreground (TST-04) | During a first restart test, another app (Messenger) came to the front on the phone | [1-phone] NetVoice `onStop` → reconnect loop paused, no background connection (by design). After `am start`, it reconnected within 116 ms to the restarted server (new client id 1) and rejoined General without input. |
+| Packet capture (TST-05) | TShark on the laptop Wi-Fi interface, 597 s, 2,306 packets, `pcap_analyze.py` decoder (capture file kept out of Git) | [1-phone] **TCP 5000:** 10 connections, every frame decodes as uint32-BE length + UTF-8 JSON (0 undecodable, largest body 394 bytes); `hello`/`welcome`/`roster`/`session`/`join`/`talk_request`/`talk_granted`/`talk_release`/`ping`/`pong`/`bye` observed. **UDP 5001:** 1,650 datagrams, 0 malformed (magic `NV`, version 1, length consistent); `REGISTER` 28 bytes (20 + 8-byte token), `REGISTER_ACK` 20 bytes, `AUDIO` 660 bytes. 17 server→phone bursts (1,325 packets) at 50.0 pps, 0 missing/duplicate/reordered, inter-arrival SD mostly < 1 ms, worst gap 41 ms. The laptop simulated client uses loopback and is not in the capture. Payload rate: 50 × 640 B = 256 kbps (264 kbps with the NetVoice header). One downlink stall: a 540-byte control segment was retransmitted 4 times (09:39:46.7–48.8) until the phone acknowledged at 09:39:49.9 (~3.2 s); TCP recovered on the same connection. RST at 09:42:45 = app process killed by `adb install -r`. |
+| Regression (TST-06) | `python -m unittest discover -s server\tests`; `gradlew :app:testDebugUnitTest --rerun-tasks` | [auto] Python 57/57 OK; Android JVM `ProtocolTest` 7/7 and `JitterBufferTest` 10/10. |
+
+### Defects found on the phone and fixed (TST-06)
+
+| # | Defect | Fix | Re-verified |
+|---|---|---|---|
+| 1 | After a notification relaunched the task (`NEW_TASK\|CLEAR_TASK`), the old activity's late `onStop` cleared the new activity's listener; the UI stayed on the connect screen while connected | Per-instance listener with identity check plus a started-instance counter (`activityStarted/activityStopped`) | [1-phone] `am start -f 0x10008000` over a running instance: connection kept (no new client id), lobby displayed |
+| 2 | `VOICE_COMMUNICATION` capture ~40 dB too quiet on the A17 | Default source `MIC`, fallback `VOICE_COMMUNICATION` | [1-phone] acoustic A/B above; owner speech pending |
+| 3 | Reconnect notice always said "attempt 0" (Kotlin receiver shadowing inside `update {}`) | Local copy of the counter | [1-phone] notice showed attempts 2, 3 |
+| 4 | Busy notice stayed after the channel cleared | Cleared when the roster/session shows no speaker | [1-phone] `busy_test.py` rerun |
+| 5 | `FLAG_KEEP_SCREEN_ON` set on every state update, causing a window relayout each time | Flag changed only on transitions | Code review + phone runs above |
+
+### Not verified in this checkpoint
+
+- Owner speech captured through `MIC` (AUD-01 acceptance requires speech).
+- Offline operation with the router's internet disconnected and mobile data off (TST-02).
+- Microphone-permission denial path on the phone.
+- Wi-Fi loss/roaming on the phone; end-to-end latency; 5 GHz; cross-router operation.
+- Anything needing two or more phones (AUD-04, TST-01, TST-03 physical, SES-02 physical, FIN-03).
+
 ## Checkpoints 2–5 — server, Android client, audio, PTT, sessions, UI (2026-12-09)
 
-All results below are agent-run on the development laptop. **No physical-device test has been run for these tasks yet**: `adb devices -l` listed no device and `adb mdns services` discovered no wireless-debugging service.
+All results below are agent-run on the development laptop. **At the time of this checkpoint no physical-device test had been run** (see Checkpoint 6 for later phone results): `adb devices -l` listed no device and `adb mdns services` discovered no wireless-debugging service.
 
 | Check | Command/method | Result |
 |---|---|---|

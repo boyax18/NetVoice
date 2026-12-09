@@ -37,7 +37,7 @@ One asyncio event loop runs everything, so state needs no locks. The `Hub` recei
 | `net/ControlConnection.kt` | TCP socket with reader and writer threads, bounded send queue |
 | `net/VoiceSocket.kt` | UDP socket: REGISTER/ACK keepalive, audio send, receive filter (server address/port, packet validity) |
 | `net/NetworkHelper.kt` | Finds the Wi-Fi network so sockets are bound to Wi-Fi even without internet |
-| `audio/AudioCapture.kt` | `AudioRecord` 16 kHz mono PCM16, 640-byte frames |
+| `audio/AudioCapture.kt` | `AudioRecord` 16 kHz mono PCM16, 640-byte frames; source `MIC` (fallback `VOICE_COMMUNICATION`); logs per-burst RMS/peak level |
 | `audio/JitterBuffer.kt` | Ordering, loss concealment, stale-burst rejection, bounded latency |
 | `audio/AudioPlayer.kt` | `AudioTrack` streaming playback on the loudspeaker |
 | `protocol/Protocol.kt` | Constants, packet codec, framing, input validation |
@@ -81,4 +81,4 @@ See `protocol/README.md` §4. Groups are server channels (default General, Staff
 | Phone disappears without closing TCP | Server times it out after 15 s, releases its floor, and closes its direct call |
 | Speaker holds the button too long | Server revokes after 60 s (`talk_revoked`) |
 | Malformed, spoofed, stale, or flooding packets | Rejected and counted; never forwarded |
-| App goes to the background | Disconnects (background voice is out of scope); reconnects on return |
+| App goes to the background | Disconnects (background voice is out of scope); reconnects and rejoins the last group on return. "Background" means no started activity instance: overlapping instances (e.g. a notification relaunching the task) are counted, and only the instance that currently owns the UI listener can detach it |
