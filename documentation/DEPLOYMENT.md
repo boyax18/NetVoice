@@ -6,20 +6,18 @@
 - A Windows laptop with Python 3.11 or newer (tested with 3.13.7) connected to that router by Wi-Fi or Ethernet.
 - Android phones (Android 8.0 / API 26 or newer) with the NetVoice APK installed.
 
-## 1. Prepare an offline network
+## 1. Use an existing permitted network
 
-1. Power on the router. Leave its WAN/internet port unplugged to prove offline operation.
-2. Connect the laptop and every phone to the router's Wi-Fi network.
-3. On each phone, turn **mobile data off** (optional but recommended for the offline demonstration). If Android shows "Wi-Fi has no internet access", choose to stay connected.
-4. NetVoice binds its sockets to the Wi-Fi network, so a no-internet Wi-Fi still works even if mobile data is on.
+Use NetVoice only on a network whose operator permits it. If school policy prohibits NetVoice or local device-to-device traffic, use a separate authorized test LAN for the demonstration.
+
+- **Same router.** Connect each phone to the router's Wi-Fi. The laptop may use Wi-Fi or an Ethernet port bridged to that LAN. Guest networks and client isolation can prevent devices on the same router from reaching each other.
+- **Offline.** Use a LAN with no internet uplink for the offline demonstration. Local Wi-Fi and the path to the laptop must stay available. Turn off mobile data on the test phones and choose to stay connected if Android says the Wi-Fi has no internet. NetVoice binds control and voice to Wi-Fi even when mobile data is available.
+- **Routed.** Phones and the laptop may use different routers or subnets when the existing network permits each phone to reach the laptop on TCP 6000 and exchange UDP with it on port 6001. Clients behind the same NAT can share a source IPv4 address as long as their UDP port mappings are distinct and replies reach each client. The server identifies each client by its registered endpoint.
+- **Isolated.** When there is no permitted path to the laptop, NetVoice cannot connect. Use an existing permitted Wi-Fi network. Cross-router operation has no physical verification recorded in `TEST_REPORT.md`.
 
 ### About 2.4 GHz and 5 GHz
 
-NetVoice sends ordinary IP packets. The band is chosen by the router and the phone's Wi-Fi hardware; NetVoice does not generate or control radio frequencies. Phones on the 2.4 GHz band and phones on the 5 GHz band of the same router can talk to each other because the router bridges both bands into one local network. To demonstrate a specific band, connect the phone to that band's SSID and confirm it in the phone's Wi-Fi details. Only claim a band as tested after doing this.
-
-### Interconnected routers
-
-Phones may be on a different subnet from the laptop if the routers route between the subnets and allow TCP 6000 and UDP 6001 to the laptop. Phones behind NAT work as long as they can reach the laptop's address: the server learns each phone's voice endpoint from the phone's own UDP packets. The laptop must not be behind NAT relative to the phones. Cross-router operation has not been physically verified unless `TEST_REPORT.md` says so.
+NetVoice uses the Wi-Fi band selected by the phone and router. Phones on 2.4 GHz and 5 GHz can share a NetVoice server when both bands have a permitted path to it. Confirm the band in the phone's Wi-Fi details before recording a band-specific result.
 
 ## 2. Start the server
 
@@ -29,7 +27,9 @@ From the NetVoice folder on the laptop:
 python server\main.py
 ```
 
-The banner lists the laptop's addresses, for example `Enter one of these laptop addresses in the app: 192.168.1.10, …`. Use the address of the adapter connected to the router (Wi-Fi or Ethernet), not virtual adapters such as WSL, VPN, or `169.254.x.x`. To confirm, run `ipconfig` and read the IPv4 address of that adapter.
+The Windows console labels active physical **Wi-Fi** and **Ethernet** IPv4 addresses. It lists virtual, software and link-local addresses separately from the addresses recommended for phones. Use the Wi-Fi or Ethernet address reachable from the phones. The list refreshes when IPv4 addresses change, usually within two seconds. For a read-only cross-check, run `ipconfig` and find the IPv4 address of the adapter connected to your LAN.
+
+By default the server listens on all IPv4 interfaces and can accept connections on a newly assigned address without restarting. A specific `--host` pins the listeners to that IP. If it disappears, restart with the current address or the default wildcard bind. On the phone, replace an outdated IP in the connection form and tap **Connect** or **Connect now**.
 
 Useful options:
 
@@ -41,26 +41,11 @@ Useful options:
 | `--max-talk-seconds 60` | Maximum time one person can hold the floor |
 | `--verbose` | Debug logging |
 
-Stop the server with **Ctrl+C**. Connected phones show "Reconnecting" and reconnect automatically when the server starts again.
+Stop the server with **Ctrl+C**. Connected phones return to the connection form and retry the saved IP. This deployment requires an existing policy that permits the two ports. If reachability depends on a policy decision, ask the network administrator which existing network is approved for the test.
 
-## 3. Windows Firewall
+## 3. Install the app
 
-The server must accept inbound TCP 6000 and UDP 6001 (or the ports given with `--tcp-port`/`--udp-port`). When Python first listens, Windows may ask whether to allow it. Allow it **only for the network type you are using** (Private is preferred; mark the router's network as Private in Windows settings).
-
-If phones cannot connect, ask the laptop owner to add narrowly scoped rules rather than disabling the firewall, for example (run as administrator, adjust the program path and subnet):
-
-```powershell
-New-NetFirewallRule -DisplayName "NetVoice TCP" -Direction Inbound -Protocol TCP -LocalPort 6000 -Program "C:\Path\To\python.exe" -RemoteAddress LocalSubnet -Action Allow
-New-NetFirewallRule -DisplayName "NetVoice UDP" -Direction Inbound -Protocol UDP -LocalPort 6001 -Program "C:\Path\To\python.exe" -RemoteAddress LocalSubnet -Action Allow
-```
-
-A rule that only allows `python.exe` on any port already covers 6000/6001. A rule written for the old ports (TCP 5000/UDP 5001, before 2026-12-09) must be updated or replaced; remove rules that are no longer needed.
-
-Never disable Windows Firewall entirely.
-
-## 4. Install the app
-
-The ready-to-install APK is `release/NetVoice.apk` (versionCode 5, versionName 1.2.0: control port TCP 6000 and consent-based private-call invitations). Update **every** phone: 1.0.0 (versionCode 3 or lower) still uses TCP 5000, and apps before 1.2.0 cannot see or answer invitations. Check it against `release/SHA256SUMS.txt` before copying it:
+The APK is `release/NetVoice.apk` (versionCode 6, versionName 1.2.1). Update **every** phone for the Wi-Fi reliability fixes. Version 1.0.0 (versionCode 3 or lower) still uses TCP 5000, and apps before 1.2.0 cannot see or answer invitations. Check the APK against `release/SHA256SUMS.txt` before copying it:
 
 ```powershell
 Get-FileHash release\NetVoice.apk -Algorithm SHA256
@@ -76,14 +61,15 @@ adb -s <serial> install -r release\NetVoice.apk
 
 On first connection the app asks for **Microphone** (required to talk) and, on Android 17, **local network access** (required to reach the laptop).
 
-## 5. Troubleshooting
+## 4. Troubleshooting
 
 | Symptom | Check |
 |---|---|
-| "Connection refused" | The server is not running, or the wrong IP was entered |
-| "No response from …" | Phone and laptop are not on the same network, the IP is wrong, or the firewall blocks TCP 6000 |
-| "Local network access was blocked" | Allow the permission in Settings › Apps › NetVoice › Permissions |
-| Connected, but "Voice link connecting…" stays | UDP 6001 is blocked by the firewall or router |
+| "Waiting for Wi-Fi with an IPv4 address" | Check that the phone has joined the intended Wi-Fi and received a usable IPv4 address |
+| "Connection refused" | Confirm the IP in the server console and that NetVoice is listening on TCP 6000 |
+| "No response from …" | Confirm the latest server IP, Wi-Fi connection, and permitted path to the laptop. A timeout alone cannot identify the cause |
+| "Local network access was denied" | Check the app's permission in Settings › Apps › NetVoice › Permissions |
+| Control is connected, but there is no voice reply | Confirm that the server is listening on the advertised UDP port (default 6001) and that UDP can travel in both directions on the same path |
 | "Username already in use" | Choose another name, or wait 15 s after a phone dropped off |
 | Audio choppy | Move closer to the router; reduce other heavy Wi-Fi traffic |
 

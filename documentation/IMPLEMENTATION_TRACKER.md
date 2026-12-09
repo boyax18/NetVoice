@@ -36,9 +36,9 @@ Change history: on 2026-12-09 the owner authorized replacing MON-01 … MON-04 (
 | 6 — Integration testing | TST-03 | Simultaneous speaking attempts | Complete: owner multi-phone session | Verified [auto]+[1-phone]+[N-phone, server-side]: contention tests; 802 `busy` denials between physical phones (no simulated clients were connected) with one speaker per session; 44 grants while another session was speaking (independent sessions) |
 | 6 — Integration testing | TST-04 | Packet loss and connection failures | Complete: test performed | Verified [auto]+[1-phone]: loss/invalid/replayed packet tests; phone explicit disconnect/reconnect, server restart with automatic rejoin, background/foreground resume. Wi-Fi loss/roaming not tested |
 | 6 — Integration testing | TST-05 | Wireshark analysis | Complete: 597 s TShark capture analysed | Verified [1-phone]: TCP 5000 length-prefixed JSON and UDP 5001 voice datagrams (former default ports) decoded (0 malformed), 50 pps, no loss on the LAN, one 3.2 s Wi-Fi stall recovered by TCP |
-| 6 — Integration testing | TST-06 | Critical defect remediation | Complete: 6 defects fixed (5 single-phone; 1 multi-phone: direct calls without consent) | Partially verified: regression suites pass (Python 72, Android JVM 21); the 5 single-phone fixes re-checked on the phone; the consent fix is not yet checked on phones |
-| 7 — Finalization | FIN-01 | Final APK compilation | Complete: `release/NetVoice.apk` rebuilt as versionCode 5 / 1.2.0 (invitations) | Partially verified [auto]: `apksigner verify` (v2, same local debug certificate), metadata checked, SHA-256 recorded. Not yet installed on a phone. (1.1.0 was installed by the owner on several phones; 1.0.0 in place on the A17 [1-phone]) |
-| 7 — Finalization | FIN-02 | Technical documentation | In progress: protocol, architecture, deployment, user manual, demonstration, limitations and decisions updated for ports 6000/6001 and invitations | Not verified: final pass after the invitation flow is physically verified |
+| 6 — Integration testing | TST-06 | Critical defect remediation | Complete: earlier consent and single-phone fixes plus live IPv4 reporting, Wi-Fi socket binding, reconnect editing and replay handling | Partially verified: Python 78 and Android JVM 25 pass. Earlier single-phone fixes rechecked on A17. Invitations and Wi-Fi transitions still need physical checks with 1.2.1 |
+| 7 — Finalization | FIN-01 | Final APK compilation | Complete: `release/NetVoice.apk` rebuilt as versionCode 6 / 1.2.1 | Partially verified [auto]: `apksigner verify` (v2, same local debug certificate), metadata checked, SHA-256 recorded. No physical installation of 1.2.1 was performed |
+| 7 — Finalization | FIN-02 | Technical documentation | In progress: deployment and user documentation cover offline, routed and isolated networks, current IPv4 display, connection recovery and approved network use | Not verified: final pass after physical invitation and networking checks |
 | 7 — Finalization | FIN-03 | Final demonstration | Not started | Not started |
 
 ## Acceptance criteria
@@ -89,6 +89,6 @@ Change history: on 2026-12-09 the owner authorized replacing MON-01 … MON-04 (
 
 ## Progress
 
-Current overall implementation progress: **30/32**. Current overall verification progress: **25/32**.
+Current overall implementation progress: **30/32**. Current overall verification progress: **25/32**. The 1.2.1 reliability work adds automated evidence for NET-01 through NET-03, TST-04 and TST-06 without closing the outstanding physical checks. See `TEST_REPORT.md`.
 
 Verification tasks (NET-04, AUD-04, TST-01 … TST-05, FIN-03) count as implemented only once the test has been performed.

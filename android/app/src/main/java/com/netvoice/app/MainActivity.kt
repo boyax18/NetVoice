@@ -30,7 +30,6 @@ import android.widget.TextView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import com.netvoice.app.audio.AudioCapture
-import com.netvoice.app.net.NetworkHelper
 import com.netvoice.app.protocol.Validation
 import com.netvoice.app.ui.Palette
 import com.netvoice.app.ui.actionButton
@@ -68,6 +67,7 @@ class MainActivity : Activity() {
     private lateinit var usernameInput: EditText
     private lateinit var hostInput: EditText
     private lateinit var connectButton: Button
+    private lateinit var cancelReconnect: Button
     private lateinit var wifiText: TextView
     private lateinit var connectError: TextView
 
@@ -134,7 +134,6 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         client.activityStarted(stateListener)
-        refreshWifi()
     }
 
     override fun onStop() {
@@ -215,11 +214,12 @@ class MainActivity : Activity() {
         }
         form.addView(usernameInput.margins(top = 6, bottom = 16))
         form.addView(label("Server IP address", 14f, Palette.MUTED))
-        hostInput = input("e.g. 192.168.1.10", "Server IP address").apply {
+        hostInput = input("IPv4 address from the server", "Server IP address").apply {
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
             keyListener = DigitsKeyListener.getInstance("0123456789.")
             filters = arrayOf(InputFilter.LengthFilter(15))
             imeOptions = EditorInfo.IME_ACTION_GO
+            setSelectAllOnFocus(true)
             setText(prefs.getString("host", ""))
             setOnEditorActionListener { _, action, _ ->
                 if (action == EditorInfo.IME_ACTION_GO) { onConnectPressed(); true } else false
@@ -228,6 +228,8 @@ class MainActivity : Activity() {
         form.addView(hostInput.margins(top = 6, bottom = 20))
         connectButton = actionButton("Connect", Palette.GREEN) { onConnectPressed() }
         form.addView(connectButton)
+        cancelReconnect = actionButton("Cancel reconnect", Palette.RED, filled = false) { client.disconnect() }
+        form.addView(cancelReconnect.margins(top = 8))
         root.addView(form)
 
         connectError = label("", 15f, Palette.RED).apply { visibility = View.GONE }
@@ -362,7 +364,7 @@ class MainActivity : Activity() {
         val host = Validation.ipv4(hostInput.text.toString())
         when {
             name == null -> showConnectError("Enter a username: 1–24 letters, digits, spaces, '.', '_' or '-'.")
-            host == null -> showConnectError("Enter the server's IPv4 address, for example 192.168.1.10.")
+            host == null -> showConnectError("Enter the current IPv4 address shown by the NetVoice server.")
             else -> {
                 prefs.edit().putString("username", name).putString("host", host).apply()
                 val missing = listOf(Manifest.permission.RECORD_AUDIO, LOCAL_NETWORK)
@@ -435,19 +437,9 @@ class MainActivity : Activity() {
         connectError.visibility = View.VISIBLE
     }
 
-    private fun refreshWifi() {
-        val wifi = NetworkHelper.wifi(this)
-        wifiText.text = when {
-            wifi.network == null -> "Wi-Fi: not connected. Connect this phone to the local Wi-Fi network."
-            wifi.address != null -> "Wi-Fi: connected · this phone is ${wifi.address}"
-            else -> "Wi-Fi: connected"
-        }
-        wifiText.setTextColor(if (wifi.network == null) Palette.AMBER else Palette.MUTED)
-    }
-
     // ------------------------------------------------------------------ rendering
     private fun render(state: UiState) {
-        val online = state.link == Link.CONNECTED || state.link == Link.RECONNECTING
+        val online = state.link == Link.CONNECTED
         // Window flag changes trigger a window relayout, so only touch the flag on transitions.
         if (online != keepScreenOn) {
             keepScreenOn = online
@@ -493,14 +485,20 @@ class MainActivity : Activity() {
 
     private fun renderConnect(state: UiState) {
         val connecting = state.link == Link.CONNECTING
+        val reconnecting = state.link == Link.RECONNECTING
         connectButton.isEnabled = !connecting
-        connectButton.text = if (connecting) "Connecting…" else "Connect"
+        connectButton.text = when {
+            connecting -> "Connecting…"
+            reconnecting -> "Connect now"
+            else -> "Connect"
+        }
         connectButton.alpha = if (connecting) 0.6f else 1f
-        val error = state.error
-        if (error != null && state.link == Link.DISCONNECTED) showConnectError(error)
-        else if (connecting) connectError.visibility = View.GONE
-        else if (state.notice != null && state.link == Link.DISCONNECTED) showConnectError(state.notice)
-        refreshWifi()
+        cancelReconnect.visibility = if (reconnecting) View.VISIBLE else View.GONE
+        val message = state.error ?: state.notice
+        if (message != null && !connecting) showConnectError(message) else connectError.visibility = View.GONE
+        wifiText.text = state.wifiAddress?.let { "Wi-Fi · this phone is $it" }
+            ?: "No Wi-Fi with an IPv4 address is available."
+        wifiText.setTextColor(if (state.wifiAddress == null) Palette.AMBER else Palette.MUTED)
     }
 
     private fun statusLine(state: UiState): Pair<String, Int> = when (state.link) {
@@ -515,12 +513,15 @@ class MainActivity : Activity() {
         view.visibility = if (text.isNullOrEmpty()) View.GONE else View.VISIBLE
     }
 
+    private fun voiceWarning(state: UiState): String? =
+        if (state.voiceDelayed) "Control is connected. No voice reply on UDP port ${state.voicePort}." else null
+
     private fun renderLobby(state: UiState) {
         lobbyIdentity.text = "${state.username} · server ${state.host}"
         val (status, color) = statusLine(state)
         lobbyStatus.text = status
         lobbyStatus.setTextColor(color)
-        renderNotice(lobbyNotice, state.notice)
+        renderNotice(lobbyNotice, state.notice ?: voiceWarning(state))
 
         val session = state.session
         currentCard.visibility = if (session != null) View.VISIBLE else View.GONE
@@ -655,7 +656,7 @@ class MainActivity : Activity() {
             append(" · max ${state.maxTalkMs / 1000} s per turn")
         }
         voiceText.setTextColor(if (state.voiceReady) Palette.MUTED else Palette.AMBER)
-        renderNotice(talkNotice, state.notice)
+        renderNotice(talkNotice, state.notice ?: voiceWarning(state))
     }
 
     /** Pending private-call invitation: Accept/Decline for the invited user, Cancel for the caller. */

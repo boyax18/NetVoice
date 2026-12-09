@@ -32,7 +32,7 @@ From the repository root (Python 3.11+ standard library only):
 python server\main.py
 ```
 
-It listens on TCP 6000 and UDP 6001 on all interfaces (change with `--tcp-port`/`--udp-port`) and prints the laptop addresses to type into the app. Options: `--groups "General,Staff,Trainees"`, `--floor session|global` (one speaker per session, or one for the whole server), `--max-talk-seconds 60`, `--max-clients 64`, `--verbose`. Stop with Ctrl+C.
+It listens on TCP 6000 and UDP 6001 on all IPv4 interfaces by default. On Windows, the console lists physical Wi-Fi and Ethernet addresses and updates the list when addresses change. Enter the address reachable from the phones. Options include `--groups "General,Staff,Trainees"`, `--floor session|global`, `--max-talk-seconds 60`, `--max-clients 64` and `--verbose`. Stop with Ctrl+C.
 
 Simulated client for testing without a second phone (results are simulated, not physical-device evidence):
 

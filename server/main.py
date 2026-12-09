@@ -12,13 +12,13 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
-import socket
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from netvoice import __version__  # noqa: E402
+from netvoice.adapters import AdapterAddress, local_ipv4_addresses  # noqa: E402
 from netvoice.hub import HubConfig  # noqa: E402
 from netvoice.protocol import TCP_PORT, UDP_PORT  # noqa: E402
 from netvoice.server import NetVoiceServer, ServerConfig  # noqa: E402
@@ -63,12 +63,46 @@ def build_config(args: argparse.Namespace) -> ServerConfig:
                         stats_interval_s=args.stats_interval)
 
 
-def local_ipv4_addresses() -> list[str]:
-    try:
-        infos = socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
-    except OSError:
-        return []
-    return sorted({info[4][0] for info in infos if not info[4][0].startswith("127.")})
+ADDRESS_POLL_SECONDS = 2
+
+
+def connection_addresses(addresses: set[AdapterAddress], bound_host: str) -> tuple[str, ...]:
+    preferred = []
+    other = []
+    for adapter in sorted(addresses):
+        if bound_host != "0.0.0.0" and str(adapter.address) != bound_host:
+            continue
+        label = f"{adapter.kind} ({adapter.name})" if adapter.name else adapter.kind
+        line = f"  {label}: {adapter.address}"
+        if adapter.phone_candidate:
+            preferred.append(line)
+        else:
+            reason = " (link-local)" if adapter.address.is_link_local else ""
+            other.append(line + reason)
+    lines = ["Server IPv4 addresses" + (":" if bound_host == "0.0.0.0" else f" (bound to {bound_host}):")]
+    if preferred:
+        lines.extend(preferred)
+        lines.append("Enter the Wi-Fi or Ethernet address reachable from your phone.")
+    else:
+        lines.append("  No active Wi-Fi or Ethernet IPv4 address available for phones.")
+    if other:
+        lines.append("Other IPv4 addresses (check the adapter and network before using):")
+        lines.extend(other)
+    return tuple(lines)
+
+
+async def watch_addresses(bound_host: str) -> None:
+    previous = None
+    while True:
+        try:
+            addresses = await asyncio.to_thread(local_ipv4_addresses)
+            lines = connection_addresses(addresses, bound_host)
+        except OSError as exc:
+            lines = (f"Could not refresh server IPv4 addresses: {exc}. Check the connected adapter with ipconfig.",)
+        if lines != previous:
+            print("\n".join(lines), flush=True)
+            previous = lines
+        await asyncio.sleep(ADDRESS_POLL_SECONDS)
 
 
 async def serve(config: ServerConfig) -> None:
@@ -77,12 +111,9 @@ async def serve(config: ServerConfig) -> None:
     groups = ", ".join(f"{i}={n}" for i, n in enumerate(config.hub.groups, start=1)) if config.hub else ""
     print(f"NetVoice server {__version__} ready: TCP {server.tcp_port}, UDP {server.udp_port}, "
           f"floor={server.hub.config.floor_scope}, groups: {groups}", flush=True)
-    addresses = local_ipv4_addresses()
-    if addresses:
-        print("Enter one of these laptop addresses in the app: " + ", ".join(addresses), flush=True)
     print("Press Ctrl+C to stop.", flush=True)
     try:
-        await asyncio.Event().wait()
+        await watch_addresses(server.bound_host)
     finally:
         await server.close()
         logging.getLogger("netvoice.server").info("stopped; stats=%s", dict(sorted(server.hub.stats.items())))

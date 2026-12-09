@@ -26,6 +26,7 @@ data class SessionInfo(
 data class UiState(
     val link: Link = Link.DISCONNECTED,
     val host: String = "",
+    val wifiAddress: String? = null,
     val username: String = "",
     val selfId: Long? = null,
     val error: String? = null,
@@ -35,6 +36,8 @@ data class UiState(
     val session: SessionInfo? = null,
     val ptt: Ptt = Ptt.IDLE,
     val voiceReady: Boolean = false,
+    val voiceDelayed: Boolean = false,
+    val voicePort: Int = 0,
     val floorScope: String = "session",
     val maxTalkMs: Long = 60000,
     val reconnectAttempt: Int = 0,

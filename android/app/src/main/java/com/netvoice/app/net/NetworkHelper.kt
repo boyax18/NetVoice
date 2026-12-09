@@ -2,29 +2,66 @@ package com.netvoice.app.net
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.os.Handler
 import java.net.Inet4Address
+import java.net.InetAddress
+import java.nio.ByteBuffer
 
-/**
- * Finds the Wi-Fi network so sockets can be bound to it explicitly. Binding keeps NetVoice traffic on
- * Wi-Fi even when Android marks the Wi-Fi as having no internet and prefers mobile data as the default.
- */
-object NetworkHelper {
-    data class WifiStatus(val network: Network?, val address: String?)
+internal object NetworkHelper {
+    /** One passive observer for the process-wide client, delivered on its controller thread. */
+    fun observe(context: Context, handler: Handler, changed: (Network, Set<WifiAddress>) -> Unit) {
+        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return
+        val request = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
+        cm.registerNetworkCallback(request, object : ConnectivityManager.NetworkCallback() {
+            override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
+                val addresses = properties.linkAddresses.mapNotNull { link ->
+                    (link.address as? Inet4Address)?.let { WifiAddress(it, link.prefixLength) }
+                }
+                changed(network, addresses.toSet())
+            }
 
-    @Suppress("DEPRECATION") // allNetworks is the simplest synchronous query; still supported.
-    fun wifi(context: Context): WifiStatus {
-        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return WifiStatus(null, null)
-        for (network in cm.allNetworks) {
-            val caps = cm.getNetworkCapabilities(network) ?: continue
-            if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) continue
-            val address = cm.getLinkProperties(network)?.linkAddresses
-                ?.map { it.address }
-                ?.firstOrNull { it is Inet4Address && !it.isLoopbackAddress }
-                ?.hostAddress
-            return WifiStatus(network, address)
-        }
-        return WifiStatus(null, null)
+            override fun onLost(network: Network) = changed(network, emptySet())
+        }, handler)
     }
 }
+
+internal data class WifiAddress(val address: Inet4Address, val prefixLength: Int) {
+    val usable: Boolean
+        get() = !address.isAnyLocalAddress && !address.isLoopbackAddress &&
+            !address.isLinkLocalAddress && !address.isMulticastAddress
+
+    fun matches(host: Inet4Address): Boolean {
+        val difference = ByteBuffer.wrap(address.address).int xor ByteBuffer.wrap(host.address).int
+        return prefixLength == 0 || difference ushr (32 - prefixLength) == 0
+    }
+}
+
+internal data class WifiLink<T>(val network: T, val addresses: Set<WifiAddress>)
+
+/** Selects only Wi-Fi links reported by the observer. A connection keeps its snapshot until it changes. */
+internal class WifiSelection<T> {
+    private val links = linkedMapOf<T, WifiLink<T>>()
+
+    fun update(network: T, addresses: Set<WifiAddress>) {
+        val usable = addresses.filterTo(linkedSetOf()) { it.usable }
+        if (usable.isEmpty()) links.remove(network) else links[network] = WifiLink(network, usable)
+    }
+
+    fun isCurrent(link: WifiLink<T>): Boolean = links[link.network] == link
+
+    // Prefer a directly attached subnet when several Wi-Fi links are available. Otherwise allow routing.
+    fun select(host: Inet4Address?): WifiLink<T>? = links.values.maxByOrNull { link ->
+        link.addresses.filter { host != null && it.matches(host) }.maxOfOrNull { it.prefixLength } ?: -1
+    }
+}
+
+/** The caller has already validated the dotted-quad literal. */
+internal fun numericIpv4(host: String): Inet4Address =
+    InetAddress.getByAddress(host.split('.').map { it.toInt().toByte() }.toByteArray()) as Inet4Address

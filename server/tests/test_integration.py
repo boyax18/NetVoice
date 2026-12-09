@@ -21,8 +21,9 @@ class IntegrationTests(unittest.TestCase):
             client.close(graceful=False)
         self.server.stop()
 
-    def client(self, name: str | None = None, udp: bool = True) -> SimClient:
-        c = SimClient("127.0.0.1", self.server.tcp_port)
+    def client(self, name: str | None = None, udp: bool = True,
+               *, source_host: str | None = None) -> SimClient:
+        c = SimClient("127.0.0.1", self.server.tcp_port, source_host=source_host)
         self.clients.append(c)
         if name is not None:
             reply = c.hello(name)
@@ -100,6 +101,47 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(b.request_talk(1)["type"], "talk_granted")
 
     # NET-03 / SES ----------------------------------------------------------
+    def test_shared_nat_address_keeps_udp_endpoints_distinct(self) -> None:
+        a, b, listener = [self.client(name, source_host="127.0.0.1") for name in ("Ana", "Ben", "Cy")]
+        endpoints = self.server.call(lambda: [c.udp_addr for c in self.server.server.hub.clients.values()])
+        self.assertEqual({endpoint[0] for endpoint in endpoints}, {"127.0.0.1"})
+        self.assertEqual(len({endpoint[1] for endpoint in endpoints}), 3)
+        for client in (a, b, listener):
+            client.join(1)
+        grant = a.request_talk(1)
+        b.send_audio(1, grant["burst_id"], 0, client_id=a.client_id)
+        self.assertIsNone(listener.recv_audio(0.2))
+        a.send_audio(1, grant["burst_id"], 0)
+        for client in (b, listener):
+            packet = client.recv_audio()
+            self.assertIsNotNone(packet)
+            self.assertEqual(packet.client_id, a.client_id)
+        self.assertEqual(self.server.stats["audio_drop_unregistered"], 1)
+
+    def test_distinct_ipv4_sources_exchange_group_audio(self) -> None:
+        with socket.socket() as probe:
+            try:
+                probe.bind(("127.0.0.2", 0))
+            except OSError as exc:
+                self.skipTest(f"loopback alias unavailable: {exc}")
+        a = self.client("Ana", source_host="127.0.0.1")
+        b = self.client("Ben", source_host="127.0.0.2")
+        endpoints = self.server.call(lambda: [c.udp_addr for c in self.server.server.hub.clients.values()])
+        self.assertEqual({endpoint[0] for endpoint in endpoints}, {"127.0.0.1", "127.0.0.2"})
+        for speaker, listener in ((a, b), (b, a)):
+            speaker.join(1)
+            listener.join(1)
+            grant = speaker.request_talk(1)
+            self.assertEqual(grant["type"], "talk_granted")
+            speaker.send_audio(1, grant["burst_id"], 0)
+            packet = listener.recv_audio()
+            self.assertIsNotNone(packet)
+            self.assertEqual(packet.client_id, speaker.client_id)
+            listener.expect("session", lambda m: m["session"]["speaker_id"] == speaker.client_id)
+            listener.clear()
+            speaker.send({"type": "talk_release", "session_id": 1, "burst_id": grant["burst_id"]})
+            listener.expect("session", lambda m: m["session"]["speaker_id"] is None)
+
     def test_group_audio_reaches_all_listeners_only(self) -> None:
         a, b, c, d = (self.client(n) for n in ("Ana", "Ben", "Cy", "Dee"))
         for x in (a, b, c):

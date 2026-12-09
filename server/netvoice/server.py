@@ -92,6 +92,11 @@ class NetVoiceServer:
 
     # Lifecycle ---------------------------------------------------------
     @property
+    def bound_host(self) -> str:
+        assert self._udp is not None
+        return self._udp.get_extra_info("sockname")[0]
+
+    @property
     def tcp_port(self) -> int:
         assert self._tcp is not None
         return self._tcp.sockets[0].getsockname()[1]

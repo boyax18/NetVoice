@@ -2,6 +2,21 @@
 
 Evidence labels: **[auto]** automated/simulated clients, **[1-phone]** one physical phone, **[N-phone]** several physical phones, **[owner]** owner-supplied.
 
+## Networking reliability (1.2.1, baseline d6f59a1, 2026-12-09)
+
+| Check | Command / method | Agent result |
+|---|---|---|
+| Python regression and networking tests | Bundled CPython, `-m unittest discover -s server/tests` | **78 passed**. Fake Windows snapshots cover active hardware and virtual classifications, filtering and live address removal/replacement. Real sockets cover two IPv4 sources and clients sharing one IPv4 with distinct UDP ports (as seen after NAT). Tests exercise group relay, direct invitations and session isolation. |
+| Audio rate-limit investigation | `UdpTests` in the Python suite | 500 frames at 20 ms spacing were all accepted. A same-instant burst of 40 unique frames admitted 25 and dropped 15. After replay validation moved ahead of the limiter, 39 duplicates were rejected without preventing either of two distinct frames from passing. |
+| Native Windows inventory and listener | Read-only IP Helper inventory cross-checked with `ipconfig`; launched `server/main.py --stats-interval 0 --tcp-port 0 --udp-port 0` and used two simulated clients targeting the reported physical Wi-Fi IPv4 | Physical Wi-Fi was correctly distinguished from software adapters. No physical Ethernet address was active. Both clients registered, a raw probe confirmed the UDP ACK came from the advertised IP and port, and group audio and consent-based direct audio passed. Clients ran on the laptop. |
+| Default port availability | `python server/main.py --stats-interval 0` with the bundled interpreter, then `netstat -ano -p tcp` and `netstat -ano -p udp` | Windows reported address in use (10048). An existing process held TCP 6000 and UDP 6001. The temporary smoke test ran independently. Regression tests assert the original defaults. |
+| Android regression and build | Cached `gradle.bat --gradle-user-home .gradle/netvoice-reliability :app:testDebugUnitTest :app:assembleRelease --offline --no-daemon` from `android/` | **25 JVM tests passed**, including 4 Wi-Fi selection tests. Release build succeeded. The Kotlin daemon could not write its cache in the sandbox, so Gradle used its in-process fallback. |
+| APK signing | Build Tools 36.0.0 `apksigner.bat verify --print-certs --verbose` on the previous and new APKs; checked output metadata and SHA-256 | Both APKs verified with v2 and the same certificate (`60afc201…d167`). New package `com.netvoice.app` is 1.2.1 (versionCode 6), min SDK 26. See `release/SHA256SUMS.txt`. |
+
+The owner-run 1.1.0 session recorded 516 rate-limit drops and 62,789 accepted packets. Arrival timing was unavailable for those drops. Buffered frames arriving together can exhaust the allowance, and duplicate frames could previously consume tokens. Neither cause can be confirmed for that session from aggregate counters.
+
+`adb devices -l` listed no devices during this work. No new physical same-router, routed cross-router, NAT, offline, Wi-Fi transition, DHCP change or invitation/voice session was performed with 1.2.1. The same-host Windows check and loopback tests used simulated clients. Earlier owner-supplied and single-phone evidence remains recorded below. School deployment and physical testing require an approved network. No firewall, network profile, router, VLAN, DHCP, DNS, routing or other security settings were changed.
+
 ## Checkpoint 8 — owner multi-phone session; consent-based invitations (2026-12-09)
 
 ### Owner multi-phone session (owner-performed, agent-analysed from the server log)

@@ -139,7 +139,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     print(f"connected as {reply['username']} (client {reply['client_id']}), floor={reply['floor_scope']}")
     if not client.register_udp(timeout=5.0):
-        print("UDP registration failed: no REGISTER_ACK (check firewall/UDP port)")
+        print("UDP registration failed: no REGISTER_ACK from the server's voice port. Check UDP reachability.")
         return 1
     print("UDP voice endpoint registered")
 

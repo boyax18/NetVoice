@@ -1,11 +1,11 @@
 # NetVoice user manual
 
-NetVoice turns your Android phone into a walkie-talkie that works over the school's Wi-Fi, **without internet or mobile data**.
+NetVoice turns your Android phone into a walkie-talkie that works over an approved local Wi-Fi network, **without internet or mobile data**.
 
 ## Before you start
 
-- Connect your phone to the same Wi-Fi network as the NetVoice server laptop.
-- Ask the coordinator for the **server IP address** (for example `192.168.1.10`).
+- Connect to the Wi-Fi that can reach the NetVoice laptop. A permitted route can also reach a server on another local network.
+- Ask the coordinator for the current **server IP address** shown in the laptop's console.
 - Keep NetVoice open on screen while using it. If you switch to another app or turn off the screen, NetVoice pauses and reconnects when you come back.
 
 ## 1. Connect
@@ -16,6 +16,8 @@ NetVoice turns your Android phone into a walkie-talkie that works over the schoo
 4. Tap **Connect**. Allow **Microphone** access so you can talk. On Android 17, also allow **local network** access.
 
 The app remembers your username and server address next time.
+
+If the laptop's IP changes, replace the saved **Server IP address** with the current one from the server console, then tap **Connect** or **Connect now**. During automatic retries, the app shows this form so you can change the IP immediately. **Cancel reconnect** stops the retries.
 
 ## 2. Choose who to talk to
 
@@ -54,8 +56,9 @@ Incoming voice plays from the loudspeaker. Use the phone's **volume buttons** to
 
 | Message | Meaning |
 |---|---|
-| Reconnecting… | Wi-Fi or the server dropped; the app retries automatically and rejoins your group |
-| Voice link connecting… | Control works but voice is not ready yet; wait a few seconds |
+| Waiting for Wi-Fi with an IPv4 address | Join the intended Wi-Fi. NetVoice resumes its connection attempt when Wi-Fi has an IPv4 address |
+| Retrying (attempt …) | The app retries the saved IP. Replace it if the server console shows a different one. On reconnection to the saved IP, the app rejoins your group |
+| Voice link connecting… | Control is connected while NetVoice waits for a reply from the server's voice port |
 | X is speaking | Wait until the channel is clear |
 | Talk time limit reached | Release and press again to continue |
 | Microphone permission denied | You can listen but not talk; allow the microphone in Settings |

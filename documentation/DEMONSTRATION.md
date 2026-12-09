@@ -13,7 +13,7 @@ Use this procedure for the final demonstration (FIN-03). Record each step's actu
 
 ## Setup (5 minutes)
 
-1. Router powered, **WAN/internet cable unplugged**. Show the router's internet light/status as offline.
+1. Use an authorized test LAN with **no WAN/internet uplink**. Show its internet status as offline.
 2. Laptop and phones on the router's Wi-Fi. On phones, turn **mobile data off** and show airplane-mode-with-Wi-Fi or the status bar without a cellular data icon.
 3. Show the band in each phone's Wi-Fi details (2.4 GHz or 5 GHz) and note it.
 4. Start the server: `python server\main.py`. Point out TCP 6000/UDP 6001 and the laptop IP.
@@ -33,7 +33,7 @@ Use this procedure for the final demonstration (FIN-03). Record each step's actu
 | 6b | A taps **End private call** | A and C both return to General and hear B again |
 | 7 | (4 phones) B and D join **Staff** while A↔C talk | Both sessions can speak at the same time; no cross-talk |
 | 8 | A holds PTT and closes the app or turns off Wi-Fi | Others see the speaker cleared within 15 s; they can talk again |
-| 9 | Stop the server (Ctrl+C), wait, start it again | Phones show "Reconnecting", then reconnect and rejoin their group |
+| 9 | Stop the test server (Ctrl+C), wait, start it again | Phones show the connection form during retries. If the IP is unchanged, they reconnect and rejoin their group. If the IP changed, enter the current address from the server console |
 | 10 | In Wireshark, show TCP 6000 JSON control frames and UDP 6001 voice datagrams (660 bytes, ~50/s per speaker) | Control and voice traffic visible on the local network only |
 | 11 | (Optional) Start with `--floor global` and repeat step 7 | Only one speaker on the whole server |
 
@@ -41,4 +41,4 @@ Use this procedure for the final demonstration (FIN-03). Record each step's actu
 
 - NetVoice uses the router's existing Wi-Fi. It works on 2.4 GHz or 5 GHz because the hardware provides those bands; NetVoice does not control frequencies.
 - Voice is not encrypted. The tokens only bind packets to connections on a trusted network.
-- Cross-router operation requires routing and firewall rules; state whether it was demonstrated.
+- Cross-router operation requires an existing permitted IPv4 path for TCP and UDP. Record whether it was physically demonstrated. Isolated networks without that path cannot connect.

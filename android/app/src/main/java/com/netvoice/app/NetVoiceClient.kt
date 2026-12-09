@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.Network
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -15,13 +16,18 @@ import com.netvoice.app.audio.JitterBuffer
 import com.netvoice.app.net.ControlConnection
 import com.netvoice.app.net.NetworkHelper
 import com.netvoice.app.net.VoiceSocket
+import com.netvoice.app.net.WifiAddress
+import com.netvoice.app.net.WifiLink
+import com.netvoice.app.net.WifiSelection
+import com.netvoice.app.net.numericIpv4
 import com.netvoice.app.protocol.Protocol
+import com.netvoice.app.protocol.Validation
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.EOFException
+import java.net.Inet4Address
 import java.net.ConnectException
 import java.net.NoRouteToHostException
-import java.net.SocketException
 import java.net.SocketTimeoutException
 
 /**
@@ -46,7 +52,10 @@ class NetVoiceClient private constructor(private val context: Context) {
     // Controller thread only
     private var state = UiState()
     private var connection: ControlConnection? = null
-    private var generation = 0
+    @Volatile private var generation = 0
+    private val wifi = WifiSelection<Network>()
+    private var connectionWifi: WifiLink<Network>? = null
+    private var target: Inet4Address? = null
     private var voice: VoiceSocket? = null
     private var sessionToken: String? = null
     private var wanted = false
@@ -73,6 +82,10 @@ class NetVoiceClient private constructor(private val context: Context) {
     private val reconnectRunnable = Runnable { if (wanted && state.link == Link.RECONNECTING) openConnection() }
     private val requestTimeout = Runnable {
         if (state.ptt == Ptt.REQUESTING) update { copy(ptt = Ptt.IDLE, notice = "No response from the server") }
+    }
+
+    init {
+        NetworkHelper.observe(context, handler, ::onWifiChanged)
     }
 
     // ---------------------------------------------------------------- activity lifecycle (main thread)
@@ -118,7 +131,7 @@ class NetVoiceClient private constructor(private val context: Context) {
     private fun onBackground() = handler.post {
         if (wanted) {
             resumeOnForeground = true
-            closeConnection(sendBye = true)
+            closeConnection(sendBye = state.link == Link.CONNECTED)
             wanted = false
             update { copy(link = Link.DISCONNECTED, notice = "Paused while NetVoice is in the background") }
         }
@@ -133,12 +146,13 @@ class NetVoiceClient private constructor(private val context: Context) {
 
     // ---------------------------------------------------------------- connection lifecycle
     private fun doConnect(host: String, username: String, resume: Boolean) {
-        val active = state.link == Link.CONNECTED || state.link == Link.CONNECTING || state.link == Link.RECONNECTING
-        if (!resume && wanted && active && host == state.host && username.equals(state.username, ignoreCase = true)) {
-            update { copy() } // already connected/connecting to this server as this user: just republish state
+        val literal = Validation.ipv4(host) ?: return
+        if (!resume && wanted && literal == state.host && username.equals(state.username, ignoreCase = true)) {
+            if (connection == null) openConnection()
             return
         }
-        closeConnection(sendBye = true)
+        closeConnection(sendBye = state.link == Link.CONNECTED)
+        target = numericIpv4(literal)
         wanted = true
         established = resume
         reconnectAttempt = 0
@@ -146,16 +160,44 @@ class NetVoiceClient private constructor(private val context: Context) {
             sessionToken = null
             lastGroupId = null
         }
-        update { copy(host = host, username = username, error = null, notice = null, link = Link.CONNECTING) }
+        update { copy(host = literal, username = username, error = null, notice = null) }
         openConnection()
     }
 
+    private fun onWifiChanged(network: Network, addresses: Set<WifiAddress>) {
+        val hadWifi = wifi.select(target) != null
+        wifi.update(network, addresses)
+        val selected = connectionWifi
+        if (selected != null && !wifi.isCurrent(selected)) {
+            Log.i(TAG, "selected Wi-Fi lost or IPv4 changed")
+            closeConnection(sendBye = false)
+            openConnection()
+        } else if (wanted && connection == null && !hadWifi && wifi.select(target) != null) {
+            openConnection()
+        } else {
+            val address = wifiAddress()
+            if (address != state.wifiAddress) update { copy(wifiAddress = address) }
+        }
+    }
+
+    private fun wifiAddress(): String? =
+        (connectionWifi ?: wifi.select(target))?.addresses?.firstOrNull()?.address?.hostAddress
+
     private fun openConnection() {
+        handler.removeCallbacks(reconnectRunnable)
+        val host = target ?: return
+        val selected = wifi.select(host)
+        if (selected == null) {
+            update {
+                copy(link = Link.RECONNECTING, wifiAddress = null,
+                    error = "Waiting for Wi-Fi with an IPv4 address. Connect to the Wi-Fi that can reach the server.")
+            }
+            return
+        }
         val gen = ++generation
         fatalError = null
         byeReason = null
-        val wifi = NetworkHelper.wifi(context)
-        val conn = ControlConnection(state.host, Protocol.TCP_PORT, wifi.network, object : ControlConnection.Listener {
+        val conn = ControlConnection(host, Protocol.TCP_PORT, selected.network, object : ControlConnection.Listener {
             override fun onConnected(connection: ControlConnection) {
                 handler.post { if (gen == generation) onTcpConnected() }
             }
@@ -168,8 +210,11 @@ class NetVoiceClient private constructor(private val context: Context) {
                 handler.post { if (gen == generation) onConnectionLost(error) }
             }
         })
+        connectionWifi = selected
         connection = conn
-        Log.i(TAG, "connecting to ${state.host}:${Protocol.TCP_PORT} (wifi bound=${wifi.network != null})")
+        val address = wifiAddress()
+        update { copy(link = if (established) Link.RECONNECTING else Link.CONNECTING, wifiAddress = address) }
+        Log.i(TAG, "connecting to ${state.host}:${Protocol.TCP_PORT} on Wi-Fi ${selected.network}")
         conn.start()
     }
 
@@ -199,17 +244,22 @@ class NetVoiceClient private constructor(private val context: Context) {
         }, Protocol.HEARTBEAT_INTERVAL_MS)
     }
 
-    private fun startVoiceMonitor(gen: Int) {
+    private fun startVoiceMonitor(gen: Int, startedAt: Long) {
         handler.postDelayed({
             if (gen != generation) return@postDelayed
             val ready = voice?.isRegistered() == true
-            if (ready != state.voiceReady) update { copy(voiceReady = ready) }
+            if (!ready && state.voiceReady) stopTalking(sendRelease = true)
+            val delayed = !ready && SystemClock.elapsedRealtime() - startedAt >= VOICE_CHECK_MS
+            if (ready != state.voiceReady || delayed != state.voiceDelayed) {
+                update { copy(voiceReady = ready, voiceDelayed = delayed) }
+            }
             logDiagnostics()
-            startVoiceMonitor(gen)
+            startVoiceMonitor(gen, startedAt)
         }, 1000)
     }
 
-    private fun onConnectionLost(error: Throwable?) {
+    private fun onConnectionLost(error: Throwable?, detail: String = describe(error)) {
+        if (error != null) Log.d(TAG, "connection lost", error)
         val wasEstablished = established
         closeConnection(sendBye = false)
         val fatal = fatalError
@@ -225,7 +275,7 @@ class NetVoiceClient private constructor(private val context: Context) {
             !wanted -> update { copy(link = Link.DISCONNECTED) }
             !wasEstablished -> {
                 wanted = false
-                update { copy(link = Link.DISCONNECTED, error = describe(error)) }
+                update { copy(link = Link.DISCONNECTED, error = detail) }
             }
             else -> {
                 val delay = minOf(MAX_BACKOFF_MS, 1000L shl minOf(reconnectAttempt, 3))
@@ -234,12 +284,12 @@ class NetVoiceClient private constructor(private val context: Context) {
                 val why = when (byeReason) {
                     "shutdown" -> "Server stopped."
                     "timeout" -> "Server timed out this connection."
-                    else -> describe(error)
+                    else -> detail
                 }
                 Log.i(TAG, "connection lost ($why); reconnect attempt $attempt in $delay ms")
                 update {
                     copy(link = Link.RECONNECTING, reconnectAttempt = attempt,
-                        error = "$why Reconnecting (attempt $attempt)…")
+                        error = "$why Retrying (attempt $attempt)… You can enter the latest server IP below.")
                 }
                 handler.removeCallbacks(reconnectRunnable)
                 handler.postDelayed(reconnectRunnable, delay)
@@ -252,22 +302,23 @@ class NetVoiceClient private constructor(private val context: Context) {
         resumeOnForeground = false
         lastGroupId = null
         sessionToken = null
-        closeConnection(sendBye = true)
+        closeConnection(sendBye = state.link == Link.CONNECTED)
         update { copy(link = Link.DISCONNECTED, error = null, notice = null) }
     }
 
     private fun closeConnection(sendBye: Boolean) {
         handler.removeCallbacks(reconnectRunnable)
         handler.removeCallbacks(requestTimeout)
-        stopTalking(sendRelease = false)
         val conn = connection
         connection = null
+        connectionWifi = null
         generation++
         if (conn != null) {
             if (sendBye) conn.finish(JSONObject().put("type", "bye")) else conn.close()
         }
         voice?.close()
         voice = null
+        stopTalking(sendRelease = false)
         player.stop()
         jitter.reset()
         activeSessionId = -1
@@ -275,7 +326,7 @@ class NetVoiceClient private constructor(private val context: Context) {
         pttHeld = false
         state = state.copy(
             users = emptyList(), groups = emptyList(), session = null, ptt = Ptt.IDLE,
-            voiceReady = false, selfId = null, invitation = null,
+            voiceReady = false, voiceDelayed = false, selfId = null, invitation = null, notice = null,
         )
     }
 
@@ -307,24 +358,29 @@ class NetVoiceClient private constructor(private val context: Context) {
     }
 
     private fun onWelcome(m: JSONObject) {
+        val conn = connection ?: return
+        val selected = connectionWifi ?: return
+        val gen = generation
         val id = m.getLong("client_id")
         selfId = id
         sessionToken = m.getString("session_token")
         established = true
         reconnectAttempt = 0
         val token = hexToBytes(m.getString("udp_token"))
-        val wifi = NetworkHelper.wifi(context)
+        val udpPort = m.getInt("udp_port")
+        jitter.reset()
         try {
-            voice = VoiceSocket(state.host, m.getInt("udp_port"), id, token, wifi.network) { packet ->
-                if (packet.sessionId == activeSessionId && packet.clientId != selfId) {
+            voice = VoiceSocket(conn.host, udpPort, id, token, selected.network, onFailure = { error ->
+                handler.post { if (gen == generation) onVoiceFailure(error, udpPort) }
+            }) { packet ->
+                if (gen == generation && packet.sessionId == activeSessionId && packet.clientId != selfId) {
                     jitter.push(packet.burstId, packet.sequence, packet.payload, SystemClock.elapsedRealtime())
                 }
             }.also { it.start() }
         } catch (e: Exception) {
-            Log.e(TAG, "voice socket failed", e)
-            update { copy(notice = "Voice channel unavailable: ${e.message}") }
+            onVoiceFailure(e, udpPort)
+            return
         }
-        jitter.reset()
         player.start()
         Log.i(TAG, "welcome: client_id=$id floor=${m.optString("floor_scope")}")
         update {
@@ -332,10 +388,16 @@ class NetVoiceClient private constructor(private val context: Context) {
                 link = Link.CONNECTED, selfId = id, username = m.getString("username"), error = null,
                 floorScope = m.optString("floor_scope", "session"), maxTalkMs = m.optLong("max_talk_ms", 60000),
                 reconnectAttempt = 0,
+                voicePort = udpPort,
             )
         }
-        startVoiceMonitor(generation)
+        startVoiceMonitor(gen, SystemClock.elapsedRealtime())
         lastGroupId?.let { send(JSONObject().put("type", "join").put("session_id", it)) }
+    }
+
+    private fun onVoiceFailure(error: Exception, port: Int) {
+        Log.w(TAG, "UDP socket failed", error)
+        onConnectionLost(error, "The Wi-Fi voice connection on UDP port $port failed.")
     }
 
     private fun onRoster(m: JSONObject) {
@@ -448,6 +510,7 @@ class NetVoiceClient private constructor(private val context: Context) {
             state.link != Link.CONNECTED -> update { copy(notice = "Not connected to the server") }
             session == null -> update { copy(notice = "Select a user or group first") }
             !hasMicPermission() -> update { copy(notice = "Microphone permission is required to talk") }
+            voice?.isRegistered() != true -> update { copy(notice = "Wait for the voice link to be ready.") }
             state.ptt != Ptt.IDLE -> Unit
             else -> {
                 talkSessionId = session.id
@@ -567,14 +630,15 @@ class NetVoiceClient private constructor(private val context: Context) {
         val blocked = "EPERM" in message || "EACCES" in message || "Permission denied" in message
         return when {
             error == null || error is EOFException -> "The server closed the connection."
-            blocked -> "Local network access was blocked. Allow NetVoice to access devices on your local network."
-            error is SocketTimeoutException -> "No response from $host:${Protocol.TCP_PORT}. Check the IP address and that both devices are on the same network."
-            error is ConnectException && "ECONNREFUSED" in message -> "Connection refused by $host. Is the NetVoice server running?"
-            error is ConnectException && ("ENETUNREACH" in message || "EHOSTUNREACH" in message) -> "Network unreachable. Connect to the Wi-Fi network first."
-            error is NoRouteToHostException -> "No route to $host. Check the Wi-Fi connection and IP address."
-            error is ConnectException -> "Cannot connect to $host: $message"
-            error is SocketException -> "Network error: $message"
-            else -> "Connection error: ${message.ifEmpty { error.javaClass.simpleName }}"
+            blocked -> "Local network access was denied. Check NetVoice's local network permission."
+            message == "heartbeat timeout" -> "The NetVoice server stopped responding at $host."
+            error is SocketTimeoutException -> "No response from $host on TCP port ${Protocol.TCP_PORT}. " +
+                "Check the server's current IP and whether this Wi-Fi can reach it."
+            error is ConnectException && "ECONNREFUSED" in message -> "Connection refused by $host. " +
+                "Check that NetVoice is running at this IP on TCP port ${Protocol.TCP_PORT}."
+            error is NoRouteToHostException || "ENETUNREACH" in message || "EHOSTUNREACH" in message ->
+                "This Wi-Fi has no reachable path to $host. Check the Wi-Fi and the server's current IP."
+            else -> "Could not reach $host over Wi-Fi. Check the server's current IP and Wi-Fi connection."
         }
     }
 
@@ -582,6 +646,7 @@ class NetVoiceClient private constructor(private val context: Context) {
         private const val TAG = "NetVoice"
         private const val MAX_BACKOFF_MS = 8000L
         private const val REQUEST_TIMEOUT_MS = 3000L
+        private const val VOICE_CHECK_MS = 5000L
         private val USER_ACTIONS = setOf("join", "call", "call_accept", "call_decline", "call_cancel", "leave", "talk_request")
 
         @SuppressLint("StaticFieldLeak") // holds the application context only
@@ -607,5 +672,5 @@ private fun hexToBytes(hex: String): ByteArray = ByteArray(hex.length / 2) {
 
 /** Version string without depending on generated BuildConfig. */
 internal object BuildConfigInfo {
-    const val VERSION = "1.2.0"
+    const val VERSION = "1.2.1"
 }

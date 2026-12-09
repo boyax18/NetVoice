@@ -8,6 +8,7 @@ import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.DataInputStream
 import java.io.IOException
+import java.net.Inet4Address
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.LinkedBlockingQueue
@@ -19,9 +20,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  * must hand them to its own thread. After [close] or a failure, exactly one onClosed is delivered.
  */
 class ControlConnection(
-    private val host: String,
+    val host: Inet4Address,
     private val port: Int,
-    private val network: Network?,
+    private val network: Network,
     private val listener: Listener,
 ) {
     interface Listener {
@@ -82,24 +83,26 @@ class ControlConnection(
     }
 
     private fun runReader() {
-        val s = Socket()
-        socket = s
         try {
-            network?.bindSocket(s)
-            s.tcpNoDelay = true
-            s.connect(InetSocketAddress(host, port), Protocol.CONNECT_TIMEOUT_MS)
-            if (closed.get()) throw IOException("closed")
-            Thread({ runWriter(s) }, "nv-tcp-write").apply { isDaemon = true }.start()
-            listener.onConnected(this)
-            val input = DataInputStream(BufferedInputStream(s.getInputStream()))
-            while (!closed.get()) {
-                val body = Framing.read(input)
-                val message = try {
-                    JSONObject(body)
-                } catch (e: JSONException) {
-                    continue // ignore malformed server frames; framing is still intact
+            Socket().use { s ->
+                socket = s
+                if (closed.get()) return@use
+                network.bindSocket(s)
+                s.tcpNoDelay = true
+                s.connect(InetSocketAddress(host, port), Protocol.CONNECT_TIMEOUT_MS)
+                if (closed.get()) return@use
+                Thread({ runWriter(s) }, "nv-tcp-write").apply { isDaemon = true }.start()
+                listener.onConnected(this)
+                val input = DataInputStream(BufferedInputStream(s.getInputStream()))
+                while (!closed.get()) {
+                    val body = Framing.read(input)
+                    val message = try {
+                        JSONObject(body)
+                    } catch (e: JSONException) {
+                        continue // ignore malformed server frames; framing is still intact
+                    }
+                    listener.onMessage(this, message)
                 }
-                listener.onMessage(this, message)
             }
             fail(null)
         } catch (e: Exception) {

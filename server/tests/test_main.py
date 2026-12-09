@@ -1,15 +1,20 @@
+import asyncio
 import contextlib
 import inspect
 import io
 import unittest
+from ipaddress import IPv4Address
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import support  # noqa: F401
 
 from netvoice import protocol
+from netvoice.adapters import AdapterAddress, _windows_snapshot
 from netvoice.hub import HubConfig
 from netvoice.server import ServerConfig
 from netvoice.simclient import SimClient
-from server.main import build_config, parse_args
+from server.main import build_config, connection_addresses, parse_args, watch_addresses
 
 
 class MainTests(unittest.TestCase):
@@ -42,6 +47,53 @@ class MainTests(unittest.TestCase):
             with self.subTest(argv):
                 with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                     parse_args(argv)
+
+    def test_windows_address_labels_use_type_and_hardware_flag(self) -> None:
+        interfaces = [
+            SimpleNamespace(luid=i, alias=name, if_type=kind, flags=flags, oper_status=status)
+            for i, (name, kind, flags, status) in enumerate([
+                ("Wireless", 71, 1, 1), ("Wired", 6, 1, 1), ("Ethernet", 6, 0, 1),
+                ("Offline", 6, 1, 2), ("Loopback", 24, 0, 1), ("Wi-Fi Direct", 71, 0, 1),
+            ])
+        ]
+        addresses = [
+            SimpleNamespace(luid=i, dad_state=state, skip_as_source=skip,
+                            sockaddr=bytes(4) + IPv4Address(ip).packed)
+            for i, ip, state, skip in [
+                (0, "192.0.2.1", 4, False), (0, "192.0.2.2", 1, False), (0, "192.0.2.3", 4, True),
+                (1, "198.51.100.1", 4, False), (1, "169.254.1.2", 4, False),
+                (2, "203.0.113.1", 4, False), (3, "192.0.2.4", 4, False),
+                (4, "127.0.0.1", 4, False), (5, "203.0.113.2", 4, False),
+            ]
+        ]
+        snapshot = _windows_snapshot(interfaces, addresses)
+        self.assertEqual({(a.name, a.kind, str(a.address)) for a in snapshot}, {
+            ("Wireless", "Wi-Fi", "192.0.2.1"), ("Wired", "Ethernet", "198.51.100.1"),
+            ("Wired", "Ethernet", "169.254.1.2"), ("Ethernet", "Virtual/software", "203.0.113.1"),
+            ("Wi-Fi Direct", "Virtual/software", "203.0.113.2"),
+        })
+        self.assertEqual({str(a.address) for a in snapshot if a.phone_candidate}, {"192.0.2.1", "198.51.100.1"})
+        lines = "\n".join(connection_addresses(snapshot, "198.51.100.1"))
+        self.assertIn("Ethernet (Wired): 198.51.100.1", lines)
+        self.assertNotIn("192.0.2.1", lines)
+
+
+class WatchAddressTests(unittest.IsolatedAsyncioTestCase):
+    async def test_live_monitor_updates_only_when_addresses_change(self) -> None:
+        old = AdapterAddress("Wi-Fi", "Wireless", IPv4Address("192.0.2.1"))
+        new = AdapterAddress("Wi-Fi", "Wireless", IPv4Address("192.0.2.2"))
+        snapshots = [{old}, {old}, set(), {new}, {new}, asyncio.CancelledError()]
+        with (
+            patch("server.main.local_ipv4_addresses", side_effect=snapshots),
+            patch("server.main.ADDRESS_POLL_SECONDS", 0),
+            contextlib.redirect_stdout(io.StringIO()) as output,
+            self.assertRaises(asyncio.CancelledError),
+        ):
+            await watch_addresses("0.0.0.0")
+        lines = output.getvalue()
+        self.assertEqual(lines.count("Server IPv4 addresses:"), 3)
+        self.assertLess(lines.index("192.0.2.1"), lines.index("No active Wi-Fi or Ethernet IPv4"))
+        self.assertLess(lines.index("No active Wi-Fi or Ethernet IPv4"), lines.index("192.0.2.2"))
 
 
 if __name__ == "__main__":

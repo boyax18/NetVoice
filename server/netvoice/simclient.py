@@ -36,9 +36,11 @@ SILENCE = bytes(FRAME_BYTES)
 
 class SimClient:
     def __init__(self, host: str = "127.0.0.1", tcp_port: int = TCP_PORT, timeout: float = 5.0,
-                 heartbeat_s: float | None = None) -> None:
+                 heartbeat_s: float | None = None, *, source_host: str | None = None) -> None:
         self.host = host
-        self.sock = socket.create_connection((host, tcp_port), timeout=timeout)
+        self.source_host = source_host
+        self.sock = socket.create_connection((host, tcp_port), timeout=timeout,
+                                             source_address=(source_host, 0) if source_host else None)
         self.sock.settimeout(None)
         self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         self._decoder = FrameDecoder(MAX_SERVER_FRAME)
@@ -146,7 +148,7 @@ class SimClient:
     # ---------------------------------------------------------------- UDP
     def open_udp(self) -> None:
         self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.udp.bind(("0.0.0.0", 0))
+        self.udp.bind((self.source_host or "0.0.0.0", 0))
         threading.Thread(target=self._read_udp, daemon=True).start()
 
     def _read_udp(self) -> None:

@@ -19,13 +19,14 @@ The server is authoritative: it decides who is connected, who is in which sessio
 
 | Module | Responsibility |
 |---|---|
-| `main.py` | Command-line options, logging, startup banner with laptop IPv4 addresses, Ctrl+C shutdown |
+| `main.py` | Command-line options, logging, live IPv4 address display, Ctrl+C shutdown |
+| `netvoice/adapters.py` | Read-only Windows IPv4 inventory, classified by adapter type and hardware flag |
 | `netvoice/protocol.py` | Constants, TCP framing, message validation, UDP packet encode/decode, username rules |
 | `netvoice/hub.py` | All state and rules, no I/O: registry, heartbeat timeout, group/direct sessions, direct-call invitations, speaking floor, UDP registration, validated relay, statistics |
 | `netvoice/server.py` | asyncio transport: TCP accept/read (`readexactly` handles partial reads), UDP endpoint, 250 ms tick, slow-consumer protection |
 | `netvoice/simclient.py`, `sim_client.py` | Simulated client for automated tests and single-phone testing |
 
-One asyncio event loop runs everything, so state needs no locks. The `Hub` receives a clock and three callbacks (`send`, `close`, `sendto`), so every rule is tested deterministically.
+All relay state and socket I/O run on one asyncio event loop. Adapter reads run on a worker thread. The `Hub` receives a clock and three callbacks (`send`, `close`, `sendto`), so its rules can be tested deterministically.
 
 ### Android app (`android/app/src/main/java/com/netvoice/app/`)
 
@@ -36,7 +37,7 @@ One asyncio event loop runs everything, so state needs no locks. The `Hub` recei
 | `NetVoiceClient.kt` | Controller: connection state machine, reconnection, roster/session state, PTT logic; publishes immutable `UiState` |
 | `net/ControlConnection.kt` | TCP socket with reader and writer threads, bounded send queue |
 | `net/VoiceSocket.kt` | UDP socket: REGISTER/ACK keepalive, audio send, receive filter (server address/port, packet validity) |
-| `net/NetworkHelper.kt` | Finds the Wi-Fi network so sockets are bound to Wi-Fi even without internet |
+| `net/NetworkHelper.kt` | Observes Wi-Fi IPv4 changes and selects a Wi-Fi link, including Wi-Fi without internet |
 | `audio/AudioCapture.kt` | `AudioRecord` 16 kHz mono PCM16, 640-byte frames; source `MIC` (fallback `VOICE_COMMUNICATION`); logs per-burst RMS/peak level |
 | `audio/JitterBuffer.kt` | Ordering, loss concealment, stale-burst rejection, bounded latency |
 | `audio/AudioPlayer.kt` | `AudioTrack` streaming playback on the loudspeaker |
@@ -53,13 +54,13 @@ Client threads:
 | `nv-capture` | Microphone → UDP while the floor is granted |
 | `nv-playback` | Jitter buffer → `AudioTrack` |
 
-Each TCP connection has a generation number; callbacks from an older connection are ignored after a reconnect.
+Each connection has a generation number and one Wi-Fi link for both TCP and UDP. The client prefers a Wi-Fi subnet containing the server address when choosing among multiple links. If the selected link disappears or its IPv4 configuration changes, the client closes both sockets before selecting a link again. It ignores callbacks from older generations.
 
 ## Voice path and latency
 
 1. Press and hold → `talk_request` (TCP). The server grants the floor with a new `burst_id`.
 2. `AudioRecord` delivers 20 ms frames; each becomes one 660-byte UDP datagram (20-byte header + 640 bytes PCM).
-3. The server checks source address, session, speaker, burst, rate, and replay window, then forwards the unchanged datagram to the other session members.
+3. The server checks the registered endpoint, session, speaker, burst, replay window and per-client rate, then forwards the unchanged datagram to the other session members.
 4. Receivers accept only packets for their current session and the newest burst. Packets go into a jitter buffer that starts playback after 3 frames (60 ms) and conceals isolated losses.
 5. Release → capture stops after its last frame → `talk_release`.
 
@@ -77,7 +78,8 @@ See `protocol/README.md` §4. Groups are server channels (default General, Staff
 
 | Failure | Behavior |
 |---|---|
-| Phone loses Wi-Fi or the server stops | Client detects closure or 15 s of silence, shows "Reconnecting", retries with 1/2/4/8 s back-off, and rejoins its last group |
+| Selected Wi-Fi disappears or its IPv4 addresses change | Client closes both sockets and waits for usable Wi-Fi or reconnects using an available Wi-Fi link |
+| Server stops or becomes unreachable | Client detects closure or heartbeat timeout, retries the saved IP with 1/2/4/8 s back-off after login, and rejoins its last group on success. Users can replace the saved IP from the retry screen |
 | Phone disappears without closing TCP | Server times it out after 15 s, releases its floor, closes its pending invitation, and closes its direct call (the other user returns to their previous group) |
 | Speaker holds the button too long | Server revokes after 60 s (`talk_revoked`) |
 | Malformed, spoofed, stale, or flooding packets | Rejected and counted; never forwarded |

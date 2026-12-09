@@ -91,3 +91,15 @@ Owner request after multi-phone testing: starting a one-to-one call pulled the s
 | 30 s expiry checked in the server's 250 ms `tick` (`invite_timeout_ms`, not a command-line option) | Required by the owner. The server clock decides, so a phone's clock or a lost tap cannot keep an invitation alive. |
 | The server records each user's group at acceptance and returns both users there when the call ends (leave, peer disconnect, or peer switching group). The app also keeps that group for reconnection | Required by the owner. A user who explicitly joins another group goes there instead. Users not in a group before the call return to the lobby. |
 | Android: banner with Accept/Decline (invited user) or Cancel (caller) on both screens, a short vibration for an incoming invitation, and amber status in People. No ringtone or notification | Minimal UI that satisfies the requirement. Background operation is out of scope, so a system notification would never be seen. |
+
+## Networking reliability (2026-12-09)
+
+| Decision | Rationale |
+|---|---|
+| Use Windows IP Helper interface and unicast tables and compare snapshots every two seconds | The hardware flag and interface type distinguish physical Wi-Fi and Ethernet from software adapters without relying on adapter names or hostname resolution. Reading on a worker keeps polling independent of the relay. Wildcard sockets already accept traffic on newly assigned addresses. |
+| Observe IPv4 on non-VPN Wi-Fi only. Pin TCP and UDP to the same Android `Network` for each attempt | Separate lookups could select different networks, and nullable socket bindings could use mobile data or another default network. Wi-Fi without internet remains eligible. The client closes both sockets after the selected link is lost or its IPv4 addresses change. |
+| Keep the connection form accessible during reconnection | Users can replace a stale IP or cancel retries. Reconnection to the saved server can resume a session and rejoin the last group. An edited IP starts a new connection without the old server's resume token. |
+| Reject replayed sequences before charging the voice token bucket | Duplicate packets used to consume allowance before rejection. New sequences still face the 60/s, capacity-25 limit. The historical 516 drops lack arrival timestamps and cannot be attributed to a specific cause. |
+| App version 1.2.1 (versionCode 6), same signing certificate and protocol version | Supports an in-place update for installations signed with the repository's existing debug certificate. Control remains on TCP 6000 and the server's default voice port remains UDP 6001. |
+
+[Windows adapter flags](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/ns-netioapi-mib_if_row2), [Windows unicast addresses](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/nf-netioapi-getunicastipaddresstable), [Android network callbacks](https://developer.android.com/reference/android/net/ConnectivityManager.NetworkCallback).

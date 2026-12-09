@@ -686,11 +686,11 @@ class Hub:
         if session.burst_id != packet.burst_id:
             self.stats["audio_drop_stale_burst"] += 1
             return
-        if not client.audio_bucket.take(self._clock()):
-            self.stats["audio_drop_rate_limited"] += 1
-            return
         if not session.window.accept(packet.sequence):
             self.stats["audio_drop_replay"] += 1
+            return
+        if not client.audio_bucket.take(self._clock()):
+            self.stats["audio_drop_rate_limited"] += 1
             return
         self.stats["audio_accepted"] += 1
         for member in session.members.values():

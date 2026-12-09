@@ -130,8 +130,8 @@ The server forwards an AUDIO datagram only if **all** checks pass, in this order
 2. `client_id` is connected and the source address equals its registered endpoint.
 3. The client's current session id equals `session_id`.
 4. That session's current speaker is `client_id` and its current burst is `burst_id`.
-5. Per-client rate limit: token bucket of **60 packets/s**, capacity **25**.
-6. Anti-replay window: the packet is not a duplicate and is no more than **64** sequence numbers older than the highest accepted in the burst.
+5. Anti-replay window: the sequence must be new and within the most recent **64** positions in the burst. A rate-limited sequence still counts as seen, and duplicates consume no voice allowance.
+6. Per-client rate limit: token bucket of **60 packets/s**, capacity **25**.
 
 Accepted packets are forwarded **unchanged** to every other member of that session that has a registered endpoint. The speaker never receives its own audio. Rejected packets are counted per reason in server diagnostics.
 

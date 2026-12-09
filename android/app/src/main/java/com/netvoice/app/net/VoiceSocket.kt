@@ -10,7 +10,7 @@ import com.netvoice.app.protocol.Protocol
 import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
-import java.net.InetAddress
+import java.net.Inet4Address
 import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicLong
 
@@ -19,16 +19,23 @@ import java.util.concurrent.atomic.AtomicLong
  * and delivers validated AUDIO datagrams that came from the server's address and port.
  */
 class VoiceSocket(
-    serverHost: String,
+    serverHost: Inet4Address,
     private val serverPort: Int,
     private val clientId: Long,
     private val token: ByteArray,
-    network: Network?,
+    network: Network,
+    private val onFailure: (IOException) -> Unit,
     private val onAudio: (Packet) -> Unit,
 ) {
-    private val server = InetSocketAddress(InetAddress.getByName(serverHost), serverPort)
-    private val socket = DatagramSocket(InetSocketAddress(0)).apply {
-        network?.bindSocket(this) // must happen before any send; the socket is never connect()ed
+    private val server = InetSocketAddress(serverHost, serverPort)
+    private val socket = DatagramSocket(null).apply {
+        try {
+            network.bindSocket(this)
+            bind(InetSocketAddress(0))
+        } catch (e: Exception) {
+            close()
+            throw e
+        }
     }
     private val sendBuffer = ByteArray(Protocol.HEADER_SIZE + Protocol.FRAME_BYTES)
     private val sendPacket = DatagramPacket(sendBuffer, sendBuffer.size, server)
@@ -96,7 +103,7 @@ class VoiceSocket(
                 datagram.setData(buffer, 0, buffer.size)
                 socket.receive(datagram)
             } catch (e: IOException) {
-                if (running) Log.w(TAG, "receive failed: ${e.message}")
+                if (running) onFailure(e)
                 return
             }
             if (datagram.address != server.address || datagram.port != serverPort) {

@@ -195,6 +195,21 @@ class UdpTests(unittest.TestCase):
         self.assertEqual(self.h.hub.stats["audio_accepted"], 25)
         self.assertEqual(self.h.hub.stats["audio_drop_rate_limited"], 15)
 
+    def test_normal_audio_cadence_does_not_hit_rate_limit(self) -> None:
+        for seq in range(500):
+            self.h.now += 0.02
+            self.h.audio(self.a, 1, self.burst, seq)
+        self.assertEqual(self.h.hub.stats["audio_accepted"], 500)
+        self.assertEqual(self.h.hub.stats["audio_drop_rate_limited"], 0)
+
+    def test_duplicate_frames_do_not_deplete_audio_budget(self) -> None:
+        for _ in range(40):
+            self.h.audio(self.a, 1, self.burst, 0)
+        self.h.audio(self.a, 1, self.burst, 1)
+        self.assertEqual(self.h.hub.stats["audio_accepted"], 2)
+        self.assertEqual(self.h.hub.stats["audio_drop_replay"], 39)
+        self.assertEqual(self.h.hub.stats["audio_drop_rate_limited"], 0)
+
     def test_listener_without_endpoint_is_skipped(self) -> None:
         self.c.udp_addr = None
         self.h.audio(self.a, 1, self.burst, 0)
