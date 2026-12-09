@@ -2,6 +2,50 @@
 
 Evidence labels: **[auto]** automated/simulated clients, **[1-phone]** one physical phone, **[N-phone]** several physical phones, **[owner]** owner-supplied.
 
+## Audio latency investigation (server 1.2.3, Android 1.2.2, baseline fbc3083, 2026-12-09)
+
+The server was running 1.2.3 on TCP 6000 and UDP 6001. The release APK metadata identifies Android 1.2.2. The server baseline ran on a separate loopback instance. `adb devices -l` listed no phones, and the workspace had no acoustic recording for this release. The sub-150 ms mouth-to-ear target therefore has no physical baseline. This investigation changed no implementation, protocol, packet validation, or network and security settings.
+
+### Automated baseline
+
+NetVoice's normal server transport ran on ephemeral loopback ports using Python 3.12.14. In each case, the simulator issued 40 talk requests and sent 25 unique frames per grant at nominal 20 ms intervals. It injected the first PCM frame immediately after receiving the grant. The server callback timer started when Python handed off an incoming audio datagram and ended after validation, forwarding calls, and counter updates. This timer excludes time before Python dequeued the datagram. The control and recipient timers include host socket and thread scheduling. All columns are milliseconds except sample count. P95 uses nearest rank.
+
+| Scenario | Measurement boundary | Samples | Min | Average | Median | P95 | Max |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Private, one listener | Simulated TCP request to observed grant | 40 | 0.194 | 0.692 | 0.564 | 1.350 | 1.586 |
+| Private, one listener | Simulated request to first received UDP frame | 40 | 0.449 | 1.225 | 1.132 | 2.149 | 3.005 |
+| Private, one listener | Full server audio callback | 1,000 | 0.023 | 0.141 | 0.122 | 0.298 | 0.891 |
+| Private, one listener | UDP send to receiver thread | 1,000 | 0.088 | 0.633 | 0.580 | 1.155 | 1.919 |
+| Group, three listeners | Simulated TCP request to observed grant | 40 | 0.225 | 0.860 | 0.718 | 2.072 | 2.185 |
+| Group, three listeners | Simulated request to first received UDP frame, per listener | 120 | 0.815 | 2.081 | 1.919 | 4.267 | 5.251 |
+| Group, three listeners | Full server audio callback | 1,000 | 0.031 | 0.172 | 0.155 | 0.345 | 0.890 |
+| Group, three listeners | UDP send to receiver thread, per listener | 3,000 | 0.234 | 0.926 | 0.879 | 1.618 | 3.461 |
+| Jitter buffer, paced model | Enqueue to dequeue, five poll phases | 1,000 | 40 | 42 | 42 | 44 | 44 |
+
+Both loopback runs delivered every expected frame (1,000/1,000 private and 3,000/3,000 group copies), with zero duplicates, reordering, or rate-limit drops. Sender packet gaps averaged about 20.0 ms in both cases. The jitter measurement used the compiled release Kotlin class with a virtual clock, 20 ms spaced arrivals, 5 ms poll phases, and a consumer limited to one frame per 20 ms. It isolates queue residence before `AudioTrack`. Network timing uses the Windows performance counter; an initial run with a coarse Windows monotonic clock was discarded.
+
+Measurement commands from the repository root were bundled CPython with `-u server/__pycache__/audio-latency-baseline/socket_baseline.py`, and `java JitterRunner.java <release Kotlin classes directory> <kotlin-stdlib-2.2.10.jar>` using the temporary Java driver in the same ignored directory. The socket and jitter results are saved there. The existing `python -m unittest discover -s server/tests` suite passed **86 tests**.
+
+### Historical audio drops and likely bottlenecks
+
+- **Receiver trimming.** The prior A17 counters show 26 trims among 332 frames accepted into its jitter buffer (7.83%), with 306 real frames dequeued. The receiver trims when more than 10 frames are queued, retaining the newest 3. On the unchanged Kotlin class, both an 11-frame arrival batch and an isolated 170 ms consumer stall with normally paced arrivals dropped 8 of 200 frames. Neither run recorded a late frame, duplicate, overflow, or concealment. A missing sequence in a separate run caused one concealed frame and zero trims. The historical counters cannot distinguish compressed arrivals from a blocked playback consumer.
+- **Server rate limit.** The historical 516 was about 0.82% relative to 62,789 accepted packets. The unchanged limiter accepted all 500 frames at 20 ms spacing, rejected 1 of 26 and 15 of 40 distinct frames presented at the same instant, and rejected 39 replays without charging them to the allowance before accepting the next distinct frame. The older server charged replays before checking them. The historical run has no per-packet arrival or sequence trace, so neither bunching nor replays can be assigned as the cause of those 516 drops.
+- **Capture and playback.** After a grant, Android opens `AudioRecord`, starts it on the capture thread and reads one 20 ms PCM frame before sending. At the receiving end, the third paced packet arrives about 40 ms after the first. If that threshold is unmet, the jitter-buffer startup timeout is 80 ms. Playback requests at least 2,560 bytes (80 ms of PCM) from `AudioTrack`. Capture requests at least 5,120 bytes (160 ms of PCM). Those values are buffer capacities. Actual queue residence, start threshold, resampling, and speaker output delay need device measurements. Measure the first audible frame after an idle pause separately from steady speech. [Android AudioTrack](https://developer.android.com/reference/android/media/AudioTrack#getStartThresholdInFrames()), [Android AudioRecord](https://developer.android.com/reference/android/media/AudioRecord#getTimestamp(android.media.AudioTimestamp,%20int)).
+
+### Physical baseline and approval gates
+
+| Requested condition | Usable timing evidence for 1.2.3 / 1.2.2 |
+|---|---|
+| Two-phone private call | Pending a synchronized acoustic recording and phone timing evidence |
+| Channel with multiple listeners | Loopback with three listeners completed. Physical test needs one speaker phone and at least two receiving phones |
+| 2.4 GHz and 5 GHz Wi-Fi | Pending separate phone measurements on each band. Older Wi-Fi evidence contains no mouth-to-ear measurements |
+| Offline LAN | Historical voice relay confirmed during an outage. Physical latency still needs an existing approved offline LAN |
+| Permitted cross-router | Pending an existing permitted TCP/UDP path and physical timing evidence |
+
+Use a single recording clock for both the original cue at the sending phone and the corresponding sound from the receiving speaker. Prefer two microphone tracks recorded together. Collect at least 30 valid samples per direction and condition and record the device models, Wi-Fi bands, path, and whether the playback track was warm. Report min, average, median, P95, max, lost cues, and the fraction above 150 ms. Record finger contact and the first receiver sound together for press-to-first-audible. Exact press-to-grant and actual Android queue residence require device timing. On approval, use one monotonic clock per device to timestamp touch, grant receipt, first capture and UDP send, queue entry and dequeue, and correlate playback writes to `AudioTrack.getTimestamp()`. Confirm the actual route's buffer size, start threshold and underruns. Pair burst and sequence IDs at sender, server and receiver to separate loss, queue stalls and trimming. [Android playback timestamps](https://developer.android.com/reference/android/media/AudioTrack#getTimestamp(android.media.AudioTimestamp)).
+
+Keep the transport and rate limit as the control for any approved comparison. Based on this baseline, measure capture startup and playback queueing first. If playback dominates, test a smaller device-appropriate start threshold while watching underruns. If receiver queueing dominates, compare a smaller or adaptive prebuffer against the current three-frame default. If captures show bunching at the source, test pacing or dropping stale queued frames before sending. Repeat the same acoustic tests after each change.
+
 ## Idle receiver diagnosis (server 1.2.3, baseline 1da279c, 2026-12-09)
 
 **[owner]** The physical test of the 1.2.2 release showed a request to a receiver believed to be outside every channel. No packet trace or phone logs were supplied for the failed call.
