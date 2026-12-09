@@ -31,7 +31,7 @@ After connecting you see two lists:
   - Wait until both affected channels are clear before starting a call. Someone who is speaking, in a private call, or handling another invitation is busy.
   - After the speaker releases PTT, either person can tap **End private call**. Each person returns to their previous channel or to the lobby if they were idle.
 
-You can stay online in the lobby without joining a channel. You still appear in **People** and can start or receive private calls. A red dot means someone is speaking, and an amber dot marks a pending invitation.
+You can stay online in the lobby without joining a channel. You still appear in **People** and can start or receive private calls. If you tap **Leave channel** while someone is inviting you, that invitation closes. Their next call can reach you immediately. A red dot means someone is speaking, and an amber dot marks a pending invitation.
 
 You can be in one group or one private call at a time. End your private call before joining a group or calling someone else.
 
@@ -49,7 +49,7 @@ Incoming voice plays from the loudspeaker. Use the phone's **volume buttons** to
 ## 4. Leave or disconnect
 
 - **Leave channel** returns you to the lobby, where you stay online. **End private call** restores each person's previous channel or lobby state.
-- **◀ Channels** shows the lists without leaving your channel.
+- **◀ Channels** shows the lists. The current channel card means you are still in that channel. Tap **Leave channel** to become idle.
 - **Disconnect** signs you out.
 
 ## Messages you may see

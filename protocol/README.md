@@ -60,7 +60,7 @@ Each message is a frame:
 | `talk_denied` | `session_id`, `reason` (`busy`, `global_busy`, `not_member`, `udp_not_registered`), `speaker_id` (int/null) |
 | `talk_revoked` | `session_id`, `burst_id`, `reason` (`timeout`) — sent to a speaker whose permission ended without a release |
 | `invite` | `invite_id`: int, `direction`: `"outgoing"` (to the caller) or `"incoming"` (to the invited user), `peer_id`: int, `peer_name`: string, `timeout_ms`: int (time left, 30 000 when created) — an invitation is pending (§4.3) |
-| `invite_closed` | `invite_id`, `reason` (`accepted`, `declined`, `cancelled`, `expired`, `disconnected`), `peer_id`, `peer_name` — sent to both users when the invitation ends |
+| `invite_closed` | `invite_id`, `reason` (`accepted`, `declined`, `cancelled`, `expired`, `disconnected`, `callee_idle`), `peer_id`, `peer_name` — sent to both users when the invitation ends |
 | `error` | `code`: string, `message`: string, `fatal`: bool |
 | `bye` | `reason`: `replaced`, `shutdown`, `timeout`, `protocol_error`, `rate_limited` — the server closes after sending |
 
@@ -170,7 +170,7 @@ TALKING ──talk_request from the speaker─────► talk_granted again
 1. The server rejects `call(user_id)` with `unknown_user` or `self_call` for offline targets or self-calls. A target who is speaking, in a direct session, or has a pending invitation with someone else gets `peer_busy`. A caller already in a direct session gets `already_in_call` for a different target. A call to the current direct peer confirms the existing session.
 2. With an **idle receiver in the lobby**, the server opens the call immediately if the caller's group has no active speaker. Both users receive `session` with reason `call`.
 3. With a **receiver in a group**, the server sends `invite` to both users. They stay in their current sessions until the invited user accepts. Each user can have one pending invitation. A different request from someone with a pending invitation gets `invite_pending`.
-4. Only the invited user may send `call_accept` or `call_decline`. Only the caller may send `call_cancel`. Wrong roles or stale IDs get `unknown_invite`. A repeated or reciprocal call re-sends the original invitation to the requester. The same invitation remains pending if the receiver changes groups or moves to the lobby.
+4. Only the invited user may send `call_accept` or `call_decline`. Only the caller may send `call_cancel`. Wrong roles or stale IDs get `unknown_invite`. A repeated or reciprocal call re-sends the original invitation to the requester while it is pending. Switching groups preserves the invitation. If the receiver leaves for the lobby, the server closes the invitation with `callee_idle`. A subsequent call to the idle receiver can open immediately.
 5. To start a call, neither participant's current group may have an active speaker. The server returns `speaking` if either floor is held and keeps any invitation pending. On successful acceptance, both users receive `invite_closed` with reason `accepted`, followed by `session` with reason `call`.
 6. An unanswered invitation closes with `expired` after **30 s** (`invite_timeout_ms`). If either user disconnects, including heartbeat timeout or replacement, the other receives `invite_closed` with reason `disconnected`.
 

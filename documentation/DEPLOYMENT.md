@@ -43,9 +43,17 @@ Useful options:
 
 Stop the server with **Ctrl+C**. Connected phones return to the connection form and retry the saved IP. This deployment requires an existing policy that permits the two ports. If reachability depends on a policy decision, ask the network administrator which existing network is approved for the test.
 
+After updating the server files, restart the running NetVoice process. Check the version in its `ready` line. For a server already running on this laptop, the simulator can check the live version and UDP registration without joining a channel:
+
+```powershell
+python server\sim_client.py --server 127.0.0.1 --name VersionCheck
+```
+
+Look for `server: netvoice-server/1.2.3`. Running `python server\main.py --version` checks the files on disk. If startup fails with “address already in use,” check the existing process before testing on phones.
+
 ## 3. Install the app
 
-The APK is `release/NetVoice.apk` (versionCode 7, versionName 1.2.2). Use it with server 1.2.2 for the current private-call behavior. Version 1.0.0 (versionCode 3 or lower) still uses TCP 5000, and apps before 1.2.0 cannot see or answer invitations. Check the APK against `release/SHA256SUMS.txt` before copying it:
+The APK is `release/NetVoice.apk` (versionCode 7, versionName 1.2.2). Use it with server 1.2.3 for the current private-call behavior. Confirm the installed version in each phone's NetVoice App info. Version 1.0.0 (versionCode 3 or lower) still uses TCP 5000, and apps before 1.2.0 cannot see or answer invitations. Check the APK against `release/SHA256SUMS.txt` before copying it:
 
 ```powershell
 Get-FileHash release\NetVoice.apk -Algorithm SHA256

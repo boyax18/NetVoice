@@ -11,7 +11,7 @@
 - **Private calls and invitations.** A call to an idle receiver starts if the caller's channel is clear. Group members receive a banner with a short vibration and can accept or decline. Each user can have one pending invitation, which expires after 30 s. A group with an active speaker must clear before its members move into a private call.
 - **In-memory server.** A server restart clears sessions and invitations; phones reconnect and rejoin their last group (the group before a private call), but private calls are not restored.
 - **Simple loss concealment.** An isolated lost frame is replaced by an attenuated copy of the previous frame; longer gaps are skipped.
-- **Older apps.** Apps before 1.2.0 ignore invitations to group members. For the current labels and call behavior, update the server and phones to 1.2.2.
+- **Older versions.** Apps before 1.2.0 ignore invitations to group members. Use server 1.2.3 and APK 1.2.2 for the current call behavior. A server running 1.2.0 also sends invitations to idle receivers.
 - **Reachability.** Without internet, NetVoice still requires a permitted IPv4 path to the laptop for TCP 6000 and bidirectional UDP 6001. An isolated network without that path cannot join. Behind NAT, each client's UDP endpoint needs a distinct mapping. On a multi-adapter server the UDP reply must arrive from the server IP entered in the app.
 - **Reconnection delay.** After the selected Wi-Fi loses its IPv4 address, NetVoice waits for usable Wi-Fi. Server connection failures after login back off 1, 2, 4, 8, 8 … s. An unanswered TCP attempt also waits up to 5 s (7.4 s recovery was measured on the A17 during an earlier server-restart test).
 - **Microphone source varies by phone.** NetVoice records from `MIC` (no echo cancellation or noise suppression), because on the Galaxy A17 `VOICE_COMMUNICATION` was about 40 dB quieter. Levels on other phones are untested. Hold the phone 10–30 cm from the mouth.
@@ -21,7 +21,7 @@
 
 See `IMPLEMENTATION_TRACKER.md` and `TEST_REPORT.md` for current status. As of Checkpoint 8 (A17 instrumented in Checkpoints 6–7; owner multi-phone session observed on the server only):
 
-- **Current private-call behavior has only been tested with simulated clients.** The immediate lobby call, in-channel invitation, busy messages and restoration of each user's state need a physical test with 1.2.2.
+- **Idle-call retest.** After the server was updated to 1.2.3, the owner confirmed that fresh idle calls, channel invitations, and calling again after a receiver leaves with an invitation pending all passed on phones. See `TEST_REPORT.md` for the supporting automated and server-log evidence.
 - The owner reports that multi-device communication (up to 5 phones, 1.1.0) was successful, and the server log confirms two-way direct calls, group calls with up to 4 listeners per frame, busy denials and concurrent sessions. The phones were not instrumented. Intelligibility is the owner's judgment, and phone models, playback statistics and latency were not recorded.
 - During that session the server counted 516 rate-limited frames (about 0.8% relative to 62,789 accepted). Tests confirm that 50 paced frames/s pass and that bunching can exhaust the 25-frame allowance. Duplicate audio previously consumed allowance before rejection. The aggregate counters do not establish the cause of those 516 drops.
 - Offline operation was shown on the A17 during a ≈52 s internet outage with no cellular service. It was not captured with TShark, and playback on the receiving phone was not instrumented.

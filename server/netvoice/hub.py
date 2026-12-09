@@ -343,6 +343,9 @@ class Hub:
             self._leave(client, to_lobby=False)
             self._return(client, back)
         else:
+            invitation = client.invitation
+            if invitation is not None and invitation.callee is client:
+                self._close_invitation(invitation, "callee_idle")
             self._leave(client, to_lobby=True)
 
     def _on_join(self, client: Client, message: dict[str, Any]) -> None:

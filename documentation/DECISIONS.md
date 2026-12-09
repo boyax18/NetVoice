@@ -109,7 +109,11 @@ Historical 1.2.0 behavior. The owner requested invitations after multi-phone tes
 | Decision | Rationale |
 |---|---|
 | A new call opens immediately for an idle receiver and sends an invitation to a receiver in a group | The server already tracks an online lobby user with no session. The receiver stays in their group until explicitly accepting. |
-| An existing invitation keeps its acceptance requirement after a group change or reciprocal call | Leaving a group or tapping a name cannot implicitly accept an invitation. Decline or cancel it before making a new request. |
+| An existing invitation keeps its acceptance requirement after a group change or reciprocal call | Tapping a name cannot implicitly accept an invitation. Server 1.2.3 updates what happens when the receiver leaves for the lobby. |
 | Block a private-call transition while either affected group has an active speaker. Block voluntary call termination while the direct floor is held | Both participants can finish hearing the current transmission. Disconnects still clean up immediately. |
 | Require the private call to end before joining another group | The server can restore both previous states on a normal call end and enforces one session per user. Android remembers the actual preceding group for automatic reconnect. |
 | Keep protocol version 1 and the existing signing certificate. Advance the server and app to 1.2.2 (versionCode 7) | Existing control messages express both paths. Port 6000 TCP and port 6001 UDP remain the defaults. |
+
+## Lobby invitation cleanup (server 1.2.3, 2026-12-09)
+
+Close a pending incoming invitation when the invited user explicitly leaves for the lobby. A group switch keeps the invitation. Ending the pending invitation releases both participants to make a new call and clears the banner through the existing `invite_closed` handler in APK 1.2.2. The original invitation never starts a call by itself. The simulated client prints the server version from `welcome` so deployment checks identify the running process.

@@ -137,6 +137,7 @@ def main(argv: list[str] | None = None) -> int:
     if reply["type"] != "welcome":
         print(f"rejected: {reply}")
         return 1
+    print(f"server: {reply['server']}")
     print(f"connected as {reply['username']} (client {reply['client_id']}), floor={reply['floor_scope']}")
     if not client.register_udp(timeout=5.0):
         print("UDP registration failed: no REGISTER_ACK from the server's voice port. Check UDP reachability.")

@@ -685,16 +685,28 @@ class InvitationTests(unittest.TestCase):
         self.assertEqual(self.a.session.kind, "direct")
         self.assertEqual(self.h.hub.stats["direct_sessions"], 1)
 
-    def test_existing_invitation_survives_a_move_to_the_lobby(self) -> None:
+    def test_entering_lobby_closes_incoming_invitation_before_next_call(self) -> None:
         invite_id = self.h.invite(self.a, self.b)
         self.h.frame(self.b, type="leave")
-        self.h.frame(self.a, type="call", user_id=self.b.id)
         self.assertIsNone(self.b.session)
-        self.assertEqual(self.h.last(self.a, "invite")["invite_id"], invite_id)
-        self.h.frame(self.b, type="call_decline", invite_id=invite_id)
-        self.assertEqual(self.closed(self.a)["reason"], "declined")
+        for client in (self.a, self.b):
+            self.assertEqual((self.closed(client)["invite_id"], self.closed(client)["reason"]),
+                             (invite_id, "callee_idle"))
+            self.assertIsNone(client.invitation)
+        self.assertNotIn(invite_id, self.h.hub.invitations)
+        self.h.clear()
         self.h.frame(self.a, type="call", user_id=self.b.id)
         self.assertEqual(self.b.session.kind, "direct")
+        self.assertEqual(self.h.messages(self.a, "invite") + self.h.messages(self.b, "invite"), [])
+
+    def test_invitation_stays_pending_when_receiver_switches_groups(self) -> None:
+        invite_id = self.h.invite(self.a, self.b)
+        self.h.frame(self.b, type="join", session_id=2)
+        self.assertEqual(self.b.session.id, 2)
+        self.assertEqual(self.h.messages(self.b, "invite_closed"), [])
+        self.assertIn(invite_id, self.h.hub.invitations)
+        self.h.frame(self.b, type="call_decline", invite_id=invite_id)
+        self.assertEqual(self.closed(self.a)["reason"], "declined")
 
     def test_disconnect_closes_pending_invitation(self) -> None:
         for leaver in ("caller", "callee"):

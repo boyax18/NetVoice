@@ -185,6 +185,31 @@ class IntegrationTests(unittest.TestCase):
         b.send({"type": "ping", "t": 8})
         self.assertEqual(b.expect("pong")["t"], 8)
 
+    def test_recalling_receiver_after_leaving_channel_opens_call_without_invitation(self) -> None:
+        a, b, c = (self.client(name) for name in ("Ana", "Ben", "Cy"))
+        b.join(1)
+        a.send({"type": "call", "user_id": b.client_id})
+        invite = b.expect("invite", lambda message: message["direction"] == "incoming")
+        a.expect("invite", lambda message: message["invite_id"] == invite["invite_id"])
+        b.send({"type": "leave"})
+        for client in (a, b):
+            closed = client.expect("invite_closed", lambda message: message["invite_id"] == invite["invite_id"])
+            self.assertEqual(closed["reason"], "callee_idle")
+        self.assertIsNone(b.expect("session", lambda message: message["reason"] == "left")["session"])
+        a.send({"type": "call", "user_id": b.client_id})
+        direct = a.expect("session", lambda message: message["reason"] == "call")["session"]
+        self.assertEqual(b.expect("session", lambda message: message["reason"] == "call")["session"], direct)
+        self.assertFalse(a.has("invite"))
+        self.assertFalse(b.has("invite"))
+
+        c.send({"type": "call", "user_id": b.client_id})
+        self.assertEqual(c.expect("error")["code"], "peer_busy")
+        b.close()
+        self.assertIsNone(a.expect("session", lambda message: message["reason"] == "call_ended")["session"])
+        c.send({"type": "call", "user_id": b.client_id})
+        self.assertEqual(c.expect("error")["code"], "unknown_user")
+        self.assertFalse(c.has("invite"))
+
     def test_direct_audio_isolated_from_group(self) -> None:
         a, b, c = (self.client(n) for n in ("Ana", "Ben", "Cy"))
         for x in (a, b, c):

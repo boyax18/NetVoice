@@ -2,6 +2,22 @@
 
 Evidence labels: **[auto]** automated/simulated clients, **[1-phone]** one physical phone, **[N-phone]** several physical phones, **[owner]** owner-supplied.
 
+## Idle receiver diagnosis (server 1.2.3, baseline 1da279c, 2026-12-09)
+
+**[owner]** The physical test of the 1.2.2 release showed a request to a receiver believed to be outside every channel. No packet trace or phone logs were supplied for the failed call.
+
+| Check | Agent observation |
+|---|---|
+| Running server and packaged APK | A loopback hello to TCP 6000 returned `netvoice-server/1.2.0`, UDP 6001. The running Python process started before the 1.2.2 commit. The CLI source reported 1.2.2 before the patch, and `aapt2 dump badging release/NetVoice.apk` verified package 1.2.2 / versionCode 7. The APK checksum and existing v2 signing certificate matched. `adb devices -l` listed no devices, so the installed version could not be independently checked. |
+| Fresh idle receiver | A newly connected probe appeared with `session_id: null` on the live listener. On disposable loopback instances, archived 1.2.0 sent an `invite` for a fresh idle receiver and baseline 1.2.2 sent a direct `session` instead. Server login starts in the lobby. Android can rejoin a previously joined group after a reconnect, and the **Channels** navigation button keeps membership. |
+| Channel departure with an existing invitation | On baseline 1.2.2, the roster and session messages showed the receiver had entered the lobby. The server kept the original invitation and re-sent it to the caller on a new request. The receiver never got a closure and kept the original banner. |
+| Android request source | Source inspection found that the banner is rendered from invitation state populated by `invite`. A direct `session` message does not create an invitation. The existing `invite_closed` handler clears the matching invitation even when the closure reason has no display text. The APK was not changed. |
+| Regression | The two new lobby-transition checks failed on the 1.2.2 behavior with missing `invite_closed`. With 1.2.3, `python -m unittest discover -s server/tests` passed **86 tests** with the live server's Python 3.13.7. The new real-socket test checks invitation closure on entering the lobby, immediate subsequent call, `peer_busy` for a receiver in a private call, and `unknown_user` after disconnect. |
+| Android regression | From `android/`, cached Gradle 9.3.1 ran `gradle.bat --gradle-user-home .gradle/netvoice-reliability :app:testDebugUnitTest --rerun-tasks --offline --no-daemon -Pkotlin.compiler.execution.strategy=in-process`. All **25 JVM tests passed**. |
+| Authorized restart and live recheck | Restarted the existing process with the same Python installation and `server\main.py --stats-interval 10`. The ready line and `python server\sim_client.py --server 127.0.0.1 --name VersionCheck` confirmed live 1.2.3, TCP 6000 and successful UDP 6001 registration. No firewall, router or network settings were changed. |
+
+**[owner] [N-phone] Physical retest passed.** The owner confirmed all three cases, then reconfirmed that leaving a channel with an invitation pending cleared the banner and the next call started immediately. The agent independently observed three direct starts before any invitation, plus declined and accepted invitations, in the live 1.2.3 server log. The observed log did not contain a matching `callee_idle` event, so the physical result for that case comes from the owner. The automated socket test independently verified the exact pending-invitation sequence. Phone package versions were not independently read through ADB.
+
 ## Private-call routing (1.2.2, baseline e81e0d7, 2026-12-09)
 
 | Check | Command or method | Agent result |
