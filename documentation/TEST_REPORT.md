@@ -1,5 +1,19 @@
 # Test report
 
+Evidence labels: **[auto]** automated/simulated clients, **[1-phone]** one physical phone, **[N-phone]** several physical phones, **[owner]** owner-supplied.
+
+## ENV-04 — protocol and scope (2026-12-09)
+
+Baseline before changes (agent-run): `python -m unittest discover -s server\tests -v` → 1 test OK; `.\gradlew.bat --no-daemon --console=plain :app:assembleDebug` → `BUILD SUCCESSFUL` (all tasks up-to-date). ADB `devices -l` listed no attached device at that time.
+
+| Check | Command/method | Result |
+|---|---|---|
+| Vector generation is deterministic | `python protocol/make_test_vectors.py` twice; SHA-256 compared | [auto] Identical (`07583673…998c`) |
+| Valid vectors match their declared fields | Independent `struct` reference parser | [auto] 4/4 UDP and 2/2 TCP frames matched |
+| Invalid vectors rejected for the declared reason | Same reference parser | [auto] 8/8 rejected with the expected reason |
+| Tracker shape | Regex over the tracker table | [auto] 32 IDs, 32 unique, no MON IDs |
+| Firewall precondition (read-only) | `Get-NetFirewallApplicationFilter` / port filters | Existing inbound Allow rules for `python313\python.exe` (TCP and UDP, Public profile). No firewall change made. |
+
 ## ENV-03
 
 All required ENV-03 automated checks and physical-device checks below were executed. Implementation and verification remain distinct in `IMPLEMENTATION_TRACKER.md`.

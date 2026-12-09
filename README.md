@@ -1,16 +1,16 @@
 # NetVoice
 
-NetVoice is an offline Android Wi-Fi walkie-talkie project. Its planned architecture uses a native Kotlin Android app, a Python standard-library server, TCP for control, and UDP for voice on a shared local Wi-Fi network.
+**NetVoice: Offline Wi-Fi Walkie-Talkie Communication System** — push-to-talk voice between Android phones on a local Wi-Fi network, relayed by a Python standard-library server. It uses a native Kotlin Android app, TCP port 5000 for control, and UDP port 5001 for voice. No internet or cellular service is required.
 
-## ENV-03 initialization status
+## Status
 
-This repository contains the initial Android application and Python server foundation. It does **not** yet implement TCP/UDP networking, audio capture/playback, push-to-talk, or network monitoring. Continue only with the task authorized by the owner; the next planned task is ENV-04, TCP/UDP protocol specification.
+See `documentation/IMPLEMENTATION_TRACKER.md` for task-by-task implementation and verification status (32 tasks) and `documentation/TEST_REPORT.md` for actual test results. The protocol is specified in `protocol/README.md`.
 
 ## Workspace
 
-- `android/` — Gradle Wrapper project and minimal native Android app.
-- `server/` — minimal Python entry point and focused tests.
-- `protocol/` — reserved for the protocol specification.
+- `android/` — Gradle Wrapper project and native Android app.
+- `server/` — Python server and tests.
+- `protocol/` — protocol specification and test vectors.
 - `documentation/` — scope, workflow, tracker, environment evidence, decisions, and test report.
 
 ## Build and verification
