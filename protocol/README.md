@@ -39,7 +39,7 @@ Each message is a frame:
 | `hello` | `protocol`: int (=1), `username`: string, `resume_token`: string (optional, 32 hex chars), `client`: string (optional, ≤ 64 chars, informational) | Must be the first message and is accepted only once. Must arrive within **10 s** of TCP accept. |
 | `ping` | `t`: int (client milliseconds, echoed) | Send every **5 s** after `welcome`. |
 | `join` | `session_id`: int | Join a **group** from the lobby or switch groups. End an active private call before joining. |
-| `call` | `user_id`: int | Start a direct session with an idle user or invite a user in a group (§4.3). |
+| `call` | `user_id`: int | Start a direct session with an idle user or invite a user in a group or direct session (§4.3). |
 | `call_accept` | `invite_id`: int | Accept the pending invitation addressed to this user (§4.3). |
 | `call_decline` | `invite_id`: int | Decline the pending invitation addressed to this user. |
 | `call_cancel` | `invite_id`: int | Withdraw the pending invitation this user sent. |
@@ -57,10 +57,11 @@ Each message is a frame:
 | `roster` | `users`: list of `{id, name, session_id (int or null), speaking (bool)}`, `groups`: list of `{id, name, member_count, speaker_id (int or null)}`. Sent to every client after `welcome` and whenever users, group membership, or any group/direct speaker changes. Direct session ids are visible only as the members' `session_id`. |
 | `session` | `session`: `null` or `{id, kind ("group"/"direct"), name, members: [{id, name}], speaker_id (int/null), speaker_name (string/null), burst_id (int/null)}`; `reason`: `"joined"`, `"left"`, `"call"`, `"call_ended"`, `"updated"`. Sent to a client when it enters or leaves a session and to all members whenever membership or speaker changes. With `call_ended`, `session` is the group the user returned to (§4.1), or `null`. |
 | `talk_granted` | `session_id`, `burst_id`, `max_ms` |
-| `talk_denied` | `session_id`, `reason` (`busy`, `global_busy`, `not_member`, `udp_not_registered`), `speaker_id` (int/null) |
+| `talk_denied` | `session_id`, `reason` (`busy`, `global_busy`, `not_member`, `udp_not_registered`, `switch_pending`), `speaker_id` (int/null) |
 | `talk_revoked` | `session_id`, `burst_id`, `reason` (`timeout`) — sent to a speaker whose permission ended without a release |
 | `invite` | `invite_id`: int, `direction`: `"outgoing"` (to the caller) or `"incoming"` (to the invited user), `peer_id`: int, `peer_name`: string, `timeout_ms`: int (time left, 30 000 when created) — an invitation is pending (§4.3) |
-| `invite_closed` | `invite_id`, `reason` (`accepted`, `declined`, `cancelled`, `expired`, `disconnected`, `callee_idle`), `peer_id`, `peer_name` — sent to both users when the invitation ends |
+| `invite_waiting` | Same fields as `invite`. The receiver has accepted and the server is waiting for affected floors to clear. `timeout_ms` now describes the switch deadline. |
+| `invite_closed` | `invite_id`, `reason` (`accepted`, `declined`, `cancelled`, `expired`, `disconnected`, `callee_idle`, `session_changed`, `switch_timeout`), `peer_id`, `peer_name` — sent to both users when the invitation ends |
 | `error` | `code`: string, `message`: string, `fatal`: bool |
 | `bye` | `reason`: `replaced`, `shutdown`, `timeout`, `protocol_error`, `rate_limited` — the server closes after sending |
 
@@ -80,11 +81,12 @@ Each message is a frame:
 | `not_a_group` | no | `join` targets a direct session |
 | `unknown_user` | no | `call` targets no connected user |
 | `self_call` | no | `call` targets the caller |
-| `peer_busy` | no | `call` target is in a direct session, is speaking, or already has a pending invitation |
-| `already_in_call` | no | A member of a direct session tries to join a group or call a different user |
+| `peer_busy` | no | `call` target already has an invitation involving another user |
+| `already_in_call` | no | A member of a direct session tries to join a group |
 | `invite_pending` | no | `call` sent while the caller already has a pending invitation with someone else |
 | `unknown_invite` | no | `call_accept`/`call_decline`/`call_cancel` names no pending invitation of the sender in that role (for example it already expired) |
-| `speaking` | no | An affected group has an active speaker during an immediate start or `call_accept`, or a user tries to end a direct session during its active burst. A pending invitation stays open |
+| `speaking` | no | The caller's floor is occupied during an immediate start, or a user tries to end a direct session during its active burst |
+| `switch_pending` | no | Immediate start or acceptance conflicts with an accepted switch in an affected session. An unanswered invitation stays open. |
 
 ### 2.4 Usernames
 
@@ -145,9 +147,9 @@ A client plays an AUDIO datagram only if it comes from the server's address and 
 
 - **Group sessions** are created at server start from `--groups` (default `General,Staff,Trainees`) with ids 1, 2, 3 … in order. They persist while the server runs.
 - **Lobby users** are online after `welcome` and appear in the roster with `session_id: null`. They can stay idle by continuing to send heartbeats. Leaving a group returns the user to the lobby without disconnecting.
-- **Direct sessions** have exactly two members, ids from 1000 upward (never reused within a server run), and name `"<caller> ↔ <callee>"`. A call starts from the lobby or a group according to §4.3. When it starts, the server records each user's current group or lobby state.
+- **Direct sessions** have exactly two members, ids from 1000 upward (never reused within a server run), and name `"<caller> ↔ <callee>"`. When a call starts, the server records each user's group or lobby state. A direct-to-direct switch keeps the original return state.
 - Either member can end a direct session with `leave` after its floor clears. Disconnecting closes the session immediately. Each user still connected returns to the group or lobby where the call started. The server sends `session` with reason `call_ended` and the restored group or `null`.
-- A user belongs to **at most one** session. A direct session must end before joining a group or starting a different call.
+- A user belongs to **at most one** session. A direct session must end before joining a group. Starting a different call can end the old one atomically (§4.3).
 
 ### 4.2 Speaking permission (floor) per session
 
@@ -167,12 +169,12 @@ TALKING ──talk_request from the speaker─────► talk_granted again
 
 ### 4.3 Private calls and invitations
 
-1. The server rejects `call(user_id)` with `unknown_user` or `self_call` for offline targets or self-calls. A target who is speaking, in a direct session, or has a pending invitation with someone else gets `peer_busy`. A caller already in a direct session gets `already_in_call` for a different target. A call to the current direct peer confirms the existing session.
-2. With an **idle receiver in the lobby**, the server opens the call immediately if the caller's group has no active speaker. Both users receive `session` with reason `call`.
-3. With a **receiver in a group**, the server sends `invite` to both users. They stay in their current sessions until the invited user accepts. Each user can have one pending invitation. A different request from someone with a pending invitation gets `invite_pending`.
-4. Only the invited user may send `call_accept` or `call_decline`. Only the caller may send `call_cancel`. Wrong roles or stale IDs get `unknown_invite`. A repeated or reciprocal call re-sends the original invitation to the requester while it is pending. Switching groups preserves the invitation. If the receiver leaves for the lobby, the server closes the invitation with `callee_idle`. A subsequent call to the idle receiver can open immediately.
-5. To start a call, neither participant's current group may have an active speaker. The server returns `speaking` if either floor is held and keeps any invitation pending. On successful acceptance, both users receive `invite_closed` with reason `accepted`, followed by `session` with reason `call`.
-6. An unanswered invitation closes with `expired` after **30 s** (`invite_timeout_ms`). If either user disconnects, including heartbeat timeout or replacement, the other receives `invite_closed` with reason `disconnected`.
+1. An offline receiver produces `unknown_user`. A self-call produces `self_call`. Calling the current direct peer confirms the existing session. Each user may have one invitation at a time. Other calls involving that user receive `invite_pending` or `peer_busy`.
+2. With an **idle receiver in the lobby**, the server opens the call immediately when the caller's floor is clear and available. Both users receive `session` with reason `call`.
+3. With a **receiver in a group or direct session**, both users receive `invite`. Their existing conversations continue, including any current speech. Only the receiver can accept or decline. Only the caller can cancel. A repeated or reciprocal call re-sends the same invitation state without accepting it.
+4. If the receiver accepts during speech, the server sends `invite_waiting`. Existing bursts continue and only the affected floors reserve their next grant for the switch. The server commits when the last affected floor clears, including through its ordinary talk timeout. If a floor is still held at the **60 s** switch deadline, the server closes the invitation with `switch_timeout`, clears the reservations, and leaves existing sessions and speech in place. Duplicate acceptance has no effect. The caller can still cancel while waiting.
+5. On commit, both users receive `invite_closed` with reason `accepted`, followed by `session` with reason `call`. The old direct sessions close in the same server operation. Each displaced peer receives `call_ended` and returns to their original group or lobby. The new direct session gets a fresh ID.
+6. An unanswered invitation expires after **30 s**. The server checks its deadline on incoming actions. A group-to-group move preserves an unanswered invitation. An invited group member leaving for the lobby closes it with `callee_idle`. Other invalidating session moves close it with `session_changed`. Either participant disconnecting closes it with `disconnected`. Older clients ignore `invite_waiting` and still receive `invite_closed` and the authoritative session update.
 
 ## 5. Heartbeat, disconnection, timeout, and reconnection
 

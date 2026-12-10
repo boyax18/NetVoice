@@ -2,6 +2,10 @@
 
 Evidence labels: **[auto]** automated/simulated clients, **[1-phone]** one physical phone, **[N-phone]** several physical phones, **[owner]** owner-supplied.
 
+## Background Listening and connection requests (2026-12-10)
+
+**Phase 1 [auto, simulated clients]**. `python -B -m unittest discover -s server/tests` from the repository root with the installed CPython passed **91 tests**. The suite covered immediate and consent-based starts, pending conversation continuity, waiting for active speech, deadline and cancellation cleanup, conflicting and reciprocal requests, both floor modes, repeated restoration, and old-session UDP isolation. The real-socket scenario held a private burst open across acceptance and verified that the new participant received audio only from the new session. Physical results for this extension are pending.
+
 ## Audio latency investigation (server 1.2.3, Android 1.2.2, baseline fbc3083, 2026-12-09)
 
 The server was running 1.2.3 on TCP 6000 and UDP 6001. The release APK metadata identifies Android 1.2.2. The server baseline ran on a separate loopback instance. `adb devices -l` listed no phones, and the workspace had no acoustic recording for this release. The sub-150 ms mouth-to-ear target therefore has no physical baseline. This investigation changed no implementation, protocol, packet validation, or network and security settings.

@@ -127,6 +127,7 @@ class Session:
     burst_id: int = 0
     granted_at: float = 0.0
     window: ReplayWindow = field(default_factory=ReplayWindow)
+    switching: Invitation | None = None
 
     def snapshot(self) -> dict[str, Any]:
         return {
@@ -148,6 +149,7 @@ class Invitation:
     caller: Client
     callee: Client
     expires_at: float
+    sources: tuple[Session | None, Session | None] | None = None
 
     def peer_of(self, client: Client) -> Client:
         return self.caller if client is self.callee else self.callee
@@ -162,6 +164,7 @@ class HubConfig:
     udp_port: int = UDP_PORT
     heartbeat_timeout_ms: int = HEARTBEAT_TIMEOUT_MS
     invite_timeout_ms: int = INVITE_TIMEOUT_MS
+    switch_timeout_ms: int = 60_000
 
 
 class Hub:
@@ -272,7 +275,9 @@ class Hub:
             self._invalid(client, str(exc))
             return
         handler = getattr(self, "_on_" + message["type"])
+        self._expire_invitations(now)
         handler(client, message)
+        self._finish_switches()
         self._flush()
 
     def drop(self, client: Client, bye: str | None = None) -> None:
@@ -291,11 +296,14 @@ class Hub:
         self.stats["clients_dropped"] += 1
         log.info("client %s (%s) disconnected%s", client.id, client.name, f" ({bye})" if bye else "")
         self._close(client)
+        if bye not in ("shutdown", "timeout"):
+            self._finish_switches()
         self._flush()
 
     def tick(self) -> None:
         """Enforce heartbeat and talk-duration timeouts. Call a few times per second."""
         now = self._clock()
+        self._expire_invitations(now)
         timeout_s = self.config.heartbeat_timeout_ms / 1000.0
         for client in list(self.clients.values()):
             if now - client.last_seen > timeout_s:
@@ -312,9 +320,7 @@ class Hub:
                 self.stats["talk_timeouts"] += 1
                 log.info("talk burst %s in session %s timed out", session.burst_id, session.id)
                 self._end_burst(session)
-        for invitation in list(self.invitations.values()):
-            if now >= invitation.expires_at:
-                self._close_invitation(invitation, "expired")
+        self._finish_switches()
         self._flush()
 
     def shutdown(self) -> None:
@@ -335,17 +341,20 @@ class Hub:
         session = client.session
         if session is None:
             return
+        invitation = client.invitation
         if session.kind == "direct":
             if session.speaker is not None:
                 self._send(client, _error("speaking", _speaking_message(session.speaker, client), False))
                 return
+            if invitation is not None:
+                self._close_invitation(invitation, "session_changed")
             back = client.return_group
             self._leave(client, to_lobby=False)
             self._return(client, back)
         else:
-            invitation = client.invitation
-            if invitation is not None and invitation.callee is client:
-                self._close_invitation(invitation, "callee_idle")
+            if invitation is not None:
+                reason = "callee_idle" if invitation.callee is client else "session_changed"
+                self._close_invitation(invitation, reason)
             self._leave(client, to_lobby=True)
 
     def _on_join(self, client: Client, message: dict[str, Any]) -> None:
@@ -362,11 +371,14 @@ class Hub:
         if client.session is session:
             self._touched[client.id] = "joined"
             return
+        invitation = client.invitation
+        if invitation is not None and (client.session is None or invitation.sources is not None):
+            self._close_invitation(invitation, "session_changed")
         self._leave(client, to_lobby=False)
         self._enter(client, session, "joined")
 
     def _on_call(self, client: Client, message: dict[str, Any]) -> None:
-        """Start a call to a lobby user, or invite a group member to a direct session."""
+        """Start a call to an idle user, or invite a user in a group or private session."""
         peer = self.clients.get(message["user_id"])
         if peer is None:
             self._send(client, _error("unknown_user", "user is not connected", False))
@@ -375,11 +387,8 @@ class Hub:
             self._send(client, _error("self_call", "cannot call yourself", False))
             return
         current = client.session
-        if current is not None and current.kind == "direct":
-            if peer.id in current.members:
-                self._touched[client.id] = "call"  # already in a call with this peer
-            else:
-                self._refuse(client, peer, "already_in_call", "end your private call first")
+        if current is not None and current.kind == "direct" and peer.session is current:
+            self._touched[client.id] = "call"  # already in a call with this peer
             return
         pending = client.invitation
         if pending is not None:
@@ -388,18 +397,16 @@ class Hub:
             else:
                 self._refuse(client, peer, "invite_pending", "answer or cancel your current invitation first")
             return
-        peer_session = peer.session
-        if peer_session is not None and peer_session.kind == "direct":
-            self._refuse(client, peer, "peer_busy", f"{peer.name} is in a private call")
-            return
-        if peer_session is not None and peer_session.speaker is peer:
-            self._refuse(client, peer, "peer_busy", f"{peer.name} is speaking")
-            return
         if peer.invitation is not None:
             self._refuse(client, peer, "peer_busy", f"{peer.name} is answering another invitation")
             return
-        if peer_session is None:
-            self._start_call(client, peer, by=client)
+        if peer.session is None:
+            if current is not None and current.switching is not None:
+                self._refuse(client, peer, "switch_pending", "a private call switch is already waiting")
+            elif current is not None and current.speaker is not None:
+                self._refuse(client, peer, "speaking", _speaking_message(current.speaker, client))
+            else:
+                self._start_call(client, peer)
             return
         invitation = Invitation(self._next_invite_id, client, peer,
                                 self._clock() + self.config.invite_timeout_ms / 1000.0)
@@ -413,12 +420,28 @@ class Hub:
 
     def _on_call_accept(self, client: Client, message: dict[str, Any]) -> None:
         invitation = self._own_invitation(client, message["invite_id"], as_callee=True)
-        if invitation is not None:
-            self._start_call(invitation.caller, invitation.callee, by=client, invitation=invitation)
+        if invitation is None or invitation.sources is not None:
+            return
+        caller, callee = invitation.caller, invitation.callee
+        sources = caller.session, callee.session
+        sessions = {session for session in sources if session is not None}
+        if any(session.switching is not None for session in sessions):
+            self._refuse(client, caller, "switch_pending", "an affected session is already waiting to switch")
+            return
+        if not any(session.speaker is not None for session in sessions):
+            self._close_invitation(invitation, "accepted")
+            self._start_call(caller, callee)
+            return
+        invitation.sources = sources
+        invitation.expires_at = self._clock() + self.config.switch_timeout_ms / 1000.0
+        for session in sessions:
+            session.switching = invitation
+        for party in (caller, callee):
+            self._send(party, self._invite_message(invitation, party))
 
     def _on_call_decline(self, client: Client, message: dict[str, Any]) -> None:
         invitation = self._own_invitation(client, message["invite_id"], as_callee=True)
-        if invitation is not None:
+        if invitation is not None and invitation.sources is None:
             self._close_invitation(invitation, "declined")
 
     def _on_call_cancel(self, client: Client, message: dict[str, Any]) -> None:
@@ -437,6 +460,9 @@ class Hub:
             return
         if session.speaker is not None:
             self._deny(client, sid, "busy", session.speaker.id)
+            return
+        if session.switching is not None:
+            self._deny(client, sid, "switch_pending", None)
             return
         if self.config.floor_scope == "global":
             other = next((s for s in self.sessions.values() if s.speaker is not None), None)
@@ -507,7 +533,8 @@ class Hub:
         peer = invitation.peer_of(to)
         remaining = max(0, round((invitation.expires_at - self._clock()) * 1000))
         return {
-            "type": "invite", "invite_id": invitation.id,
+            "type": "invite_waiting" if invitation.sources is not None else "invite",
+            "invite_id": invitation.id,
             "direction": "incoming" if to is invitation.callee else "outgoing",
             "peer_id": peer.id, "peer_name": peer.name, "timeout_ms": remaining,
         }
@@ -515,6 +542,9 @@ class Hub:
     def _close_invitation(self, invitation: Invitation, reason: str) -> None:
         if self.invitations.pop(invitation.id, None) is None:
             return
+        for session in invitation.sources or ():
+            if session is not None and session.switching is invitation:
+                session.switching = None
         self.stats[f"invites_{reason}"] += 1
         log.info("invitation %s %s", invitation.id, reason)
         for party in (invitation.caller, invitation.callee):
@@ -527,17 +557,30 @@ class Hub:
                     "peer_id": peer.id, "peer_name": peer.name,
                 })
 
-    def _start_call(self, caller: Client, callee: Client, *, by: Client,
-                    invitation: Invitation | None = None) -> None:
+    def _expire_invitations(self, now: float) -> None:
+        for invitation in list(self.invitations.values()):
+            if now >= invitation.expires_at:
+                reason = "expired" if invitation.sources is None else "switch_timeout"
+                self._close_invitation(invitation, reason)
+
+    def _finish_switches(self) -> None:
+        for invitation in list(self.invitations.values()):
+            sources = invitation.sources
+            if sources is None or invitation.id not in self.invitations:
+                continue
+            caller, callee = invitation.caller, invitation.callee
+            if self._clock() >= invitation.expires_at:
+                self._close_invitation(invitation, "switch_timeout")
+            elif not caller.open or not callee.open or sources != (caller.session, callee.session):
+                self._close_invitation(invitation, "session_changed")
+            elif all(session is None or session.speaker is None for session in sources):
+                self._close_invitation(invitation, "accepted")
+                self._start_call(caller, callee)
+
+    def _start_call(self, caller: Client, callee: Client) -> None:
         for party in (caller, callee):
-            speaker = party.session.speaker if party.session is not None else None
-            if speaker is not None:
-                self._refuse(by, callee if by is caller else caller, "speaking", _speaking_message(speaker, by))
-                return
-        if invitation is not None:
-            self._close_invitation(invitation, "accepted")
-        for party in (caller, callee):
-            group = party.session
+            current = party.session
+            group = party.return_group if current is not None and current.kind == "direct" else current
             self._leave(party, to_lobby=False)
             party.return_group = group
         session = Session(self._next_direct_id, "direct", f"{caller.name} ↔ {callee.name}")
@@ -585,6 +628,8 @@ class Hub:
             self.sessions.pop(session.id, None)
             log.info("direct session %s closed", session.id)
             for other in session_members:
+                if other.invitation is not None:
+                    self._close_invitation(other.invitation, "session_changed")
                 other.session = None
                 self._return(other, other.return_group)
         else:

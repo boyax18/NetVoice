@@ -27,6 +27,8 @@ Target users: school staff and OJT trainees.
 - Multiple independent communication sessions running concurrently.
 - One active speaker per session.
 - Each user participates in at most one active session at a time.
+- Private-call invitations for online users in a group or private session, with server-authoritative, bounded switching after active speech finishes.
+- Opt-in, LAN-only Android background voice reception and local notification controls. Background Listening defaults to off. Push-to-talk capture requires visible, deliberate user interaction.
 
 ### Global versus per-session speaking restriction
 
@@ -50,7 +52,7 @@ When all users are in one group session, both modes behave identically.
 
 ## Exclusions
 
-Not implemented: network monitoring dashboard, RSSI interface, frequency/channel interface, latency/packet-loss dashboard, administrator dashboard or accounts, database, cloud services, voice message storage, text messaging, internet-based communication, background voice communication, and unnecessary animations or frameworks. Internal diagnostic counters and Wireshark analysis are permitted. Automatic server discovery is optional and deferred.
+Outside scope: network monitoring dashboard, RSSI interface, frequency/channel interface, latency/packet-loss dashboard, administrator dashboard or accounts, database, cloud services, voice message storage, text messaging, internet-based communication, background microphone capture, and unnecessary animations or frameworks. Internal diagnostic counters and Wireshark analysis are permitted. Automatic server discovery is optional and deferred.
 
 NetVoice does **not** provide authentication, confidentiality, or encryption. The UDP token and resume token only bind packets and reconnections to a TCP session on a trusted LAN; they are not security controls.
 

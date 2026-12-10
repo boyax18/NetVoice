@@ -89,6 +89,17 @@ For 1.2.2, the owner limited the acceptance requirement to receivers already in 
 - **Port change (2026-12-09):** defaults are now TCP 6000/UDP 6001. Physical evidence for NET-04, TST-05 and earlier checkpoints was collected on the former ports 5000/5001 with the same protocol version; the 1.1.0 app was then used by the owner on several phones on 6000/6001 (server log).
 - A second physical phone is now available (TECNO SPARK 20). Three phones are required for physical one-speaker/multi-listener tests and four for two concurrent two-person sessions; only two are available.
 
+## Scope extension approved 2026-12-10
+
+These requirements have their own implementation and verification status. The original denominator remains 32 task IDs. Historical results above apply to the versions tested.
+
+| Requirement | Implementation | Verification |
+|---|---|---|
+| Server-authoritative invitations for group and private receivers, bounded acceptance during speech, atomic switching and original restoration | Complete in server 1.3.0 | Verified [auto] with hub and real TCP/UDP tests. [N-phone] pending. |
+| Opt-in Android Background Listening, microphone restricted to foreground PTT, and same-session continuity while the connection remains live | Not started | Pending [auto] and physical verification. |
+| Local request and service notifications, playback isolation on switch or reconnect, and clean stop | Not started | Pending [auto] and physical verification. |
+| Regression, Linux container, offline LAN, screen-off reception, performance, and release compatibility | In progress | [auto] Python phase suite passed. Android, Linux container, and physical checks pending. |
+
 ## Progress
 
 Current overall implementation progress: **30/32**. Current overall verification progress: **27/32**. The owner-confirmed physical retest verifies SES-01 and UI-03. See `TEST_REPORT.md` for the source of each result.

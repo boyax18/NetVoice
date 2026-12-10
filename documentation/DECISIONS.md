@@ -117,3 +117,9 @@ Historical 1.2.0 behavior. The owner requested invitations after multi-phone tes
 ## Lobby invitation cleanup (server 1.2.3, 2026-12-09)
 
 Close a pending incoming invitation when the invited user explicitly leaves for the lobby. A group switch keeps the invitation. Ending the pending invitation releases both participants to make a new call and clears the banner through the existing `invite_closed` handler in APK 1.2.2. The original invitation never starts a call by itself. The simulated client prints the server version from `welcome` so deployment checks identify the running process.
+
+## Background Listening and call switching scope (2026-12-10)
+
+The owner approved opt-in LAN-only background reception and invitations to private-call participants. The tracker records this scope extension separately from the original 32 task IDs.
+
+Server 1.3.0 uses the receiver's current status to choose immediate start or consent. An accepted switch waits up to 60 seconds for existing speech. It reserves only the source floors and releases them on commit, cancellation, invalidation or timeout. Expiry does not revoke an existing speaker. A displaced peer returns to the group or lobby preceding their private session. Repeated switches retain that original destination for each moving participant. Protocol 1 uses an additional `invite_waiting` control event and reuses existing closure and session snapshots. TCP and UDP port defaults, PCM and UDP packet handling are unchanged.

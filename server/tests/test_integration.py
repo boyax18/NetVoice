@@ -203,12 +203,43 @@ class IntegrationTests(unittest.TestCase):
         self.assertFalse(b.has("invite"))
 
         c.send({"type": "call", "user_id": b.client_id})
-        self.assertEqual(c.expect("error")["code"], "peer_busy")
+        incoming = b.expect("invite", lambda m: m["peer_id"] == c.client_id)
+        c.expect("invite", lambda m: m["invite_id"] == incoming["invite_id"])
         b.close()
+        self.assertEqual(c.expect("invite_closed")["reason"], "disconnected")
         self.assertIsNone(a.expect("session", lambda message: message["reason"] == "call_ended")["session"])
         c.send({"type": "call", "user_id": b.client_id})
         self.assertEqual(c.expect("error")["code"], "unknown_user")
         self.assertFalse(c.has("invite"))
+
+    def test_private_switch_waits_for_transmission_and_isolates_udp(self) -> None:
+        a, b, c = (self.client(name) for name in ("Ana", "Ben", "Cy"))
+        b.join(1)
+        a.send({"type": "call", "user_id": b.client_id})
+        invitation = b.expect("invite")
+        b.send({"type": "call_accept", "invite_id": invitation["invite_id"]})
+        sid = a.expect("session", lambda m: m["reason"] == "call")["session"]["id"]
+        self.assertEqual(b.expect("session", lambda m: m["reason"] == "call")["session"]["id"], sid)
+        burst = b.request_talk(sid)["burst_id"]
+        c.send({"type": "call", "user_id": b.client_id})
+        invitation = b.expect("invite")
+        b.send({"type": "call_accept", "invite_id": invitation["invite_id"]})
+        c.expect("invite_waiting")
+        b.send_audio(sid, burst, 0)
+        self.assertEqual(a.recv_audio().session_id, sid)
+        self.assertIsNone(c.recv_audio(0.1))
+        b.send({"type": "talk_release", "session_id": sid, "burst_id": burst})
+        self.assertIsNone(a.expect("session", lambda m: m["reason"] == "call_ended")["session"])
+        new_sid = c.expect("session", lambda m: m["reason"] == "call")["session"]["id"]
+        b.send_audio(sid, burst, 1)
+        self.assertIsNone(c.recv_audio(0.1))
+        new_burst = b.request_talk(new_sid)["burst_id"]
+        b.send_audio(new_sid, new_burst, 0)
+        self.assertEqual(c.recv_audio().session_id, new_sid)
+        self.assertIsNone(a.recv_audio(0.1))
+        b.send({"type": "talk_release", "session_id": new_sid, "burst_id": new_burst})
+        b.send({"type": "leave"})
+        self.assertEqual(b.expect("session", lambda m: m["reason"] == "call_ended")["session"]["id"], 1)
 
     def test_direct_audio_isolated_from_group(self) -> None:
         a, b, c = (self.client(n) for n in ("Ana", "Ben", "Cy"))
