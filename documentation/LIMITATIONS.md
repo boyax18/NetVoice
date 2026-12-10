@@ -3,15 +3,15 @@
 ## By design
 
 - **No security.** No authentication, confidentiality, or encryption. Use on trusted local networks only.
-- **Foreground only.** The app disconnects when it leaves the screen (background voice is out of scope) and reconnects on return. The screen stays on while connected. Invitations reach only phones that have NetVoice open; a phone that goes to the background closes its pending invitation (`disconnected`).
+- **Background Listening is opt-in.** With it off, leaving the app disconnects it and returning starts a reconnect. With it on, the foreground service receives voice and invitations over the local Wi-Fi connection when Android permits. A completely powered-off phone cannot receive live voice. Force-stop ends the service, and deep Doze or device battery restrictions can interrupt LAN access. Notification controls depend on Android notification and lock-screen settings.
 - **Half-duplex.** One speaker per session (default) or per server (`--floor global`). Maximum talk time 60 s by default.
 - **Uncompressed audio.** PCM at 256 kbps per stream (~275 kbps on the network). The server sends one copy per listener.
 - **Manual configuration.** IPv4 only. The Windows console updates its address list, and users replace an outdated server IP on the phone. A server listening on one explicitly selected IP needs a restart if that IP disappears.
 - **Fixed groups.** Group channels are set when the server starts; users cannot create groups.
-- **Private calls and invitations.** A call to an idle receiver starts if the caller's channel is clear. Group members receive a banner with a short vibration and can accept or decline. Each user can have one pending invitation, which expires after 30 s. A group with an active speaker must clear before its members move into a private call.
+- **Private calls and invitations.** A call to an idle receiver starts if the caller's floor is clear. Receivers in groups and private calls can accept or decline. Each user can have one pending invitation, which expires after 30 s. An accepted switch can wait up to 60 s for active transmissions. The client discards any still-buffered audio from the old session at the switch.
 - **In-memory server.** A server restart clears sessions and invitations; phones reconnect and rejoin their last group (the group before a private call), but private calls are not restored.
 - **Simple loss concealment.** An isolated lost frame is replaced by an attenuated copy of the previous frame; longer gaps are skipped.
-- **Older versions.** Apps before 1.2.0 ignore invitations to group members. Use server 1.2.3 and APK 1.2.2 for the current call behavior. A server running 1.2.0 also sends invitations to idle receivers.
+- **Older versions.** Apps before 1.2.0 lack invitation controls. APK 1.2.2 can read and answer existing invitation messages, but it has no waiting display or Background Listening. Use server and APK 1.3.0 for the complete workflow.
 - **Reachability.** Without internet, NetVoice still requires a permitted IPv4 path to the laptop for TCP 6000 and bidirectional UDP 6001. An isolated network without that path cannot join. Behind NAT, each client's UDP endpoint needs a distinct mapping. On a multi-adapter server the UDP reply must arrive from the server IP entered in the app.
 - **Reconnection delay.** After the selected Wi-Fi loses its IPv4 address, NetVoice waits for usable Wi-Fi. Server connection failures after login back off 1, 2, 4, 8, 8 … s. An unanswered TCP attempt also waits up to 5 s (7.4 s recovery was measured on the A17 during an earlier server-restart test).
 - **Microphone source varies by phone.** NetVoice records from `MIC` (no echo cancellation or noise suppression), because on the Galaxy A17 `VOICE_COMMUNICATION` was about 40 dB quieter. Levels on other phones are untested. Hold the phone 10–30 cm from the mouth.
@@ -19,7 +19,10 @@
 
 ## Verification gaps (update as tests are performed)
 
-See `IMPLEMENTATION_TRACKER.md` and `TEST_REPORT.md` for current status. As of Checkpoint 8 (A17 instrumented in Checkpoints 6–7; owner multi-phone session observed on the server only):
+See `IMPLEMENTATION_TRACKER.md` and `TEST_REPORT.md` for current status.
+
+- The 1.3.0 multi-phone call-switching, lock-screen and extended screen-off playback, local notification actions, battery-saving behavior, and audio performance comparisons require physical testing. The 1.3.0 phone install and Docker host port publishing remain unverified.
+- The following observations apply to earlier releases (A17 instrumented in Checkpoints 6–7, and the owner multi-phone session observed on the server only).
 
 - **Idle-call retest.** After the server was updated to 1.2.3, the owner confirmed that fresh idle calls, channel invitations, and calling again after a receiver leaves with an invitation pending all passed on phones. See `TEST_REPORT.md` for the supporting automated and server-log evidence.
 - The owner reports that multi-device communication (up to 5 phones, 1.1.0) was successful, and the server log confirms two-way direct calls, group calls with up to 4 listeners per frame, busy denials and concurrent sessions. The phones were not instrumented. Intelligibility is the owner's judgment, and phone models, playback statistics and latency were not recorded.

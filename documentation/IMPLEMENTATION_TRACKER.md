@@ -39,7 +39,7 @@ For 1.2.2, the owner limited the acceptance requirement to receivers already in 
 | 6 — Integration testing | TST-04 | Packet loss and connection failures | Complete: test performed | Verified [auto]+[1-phone]: loss/invalid/replayed packet tests; phone explicit disconnect/reconnect, server restart with automatic rejoin, background/foreground resume. Wi-Fi loss/roaming not tested |
 | 6 — Integration testing | TST-05 | Wireshark analysis | Complete: 597 s TShark capture analysed | Verified [1-phone]: TCP 5000 length-prefixed JSON and UDP 5001 voice datagrams (former default ports) decoded (0 malformed), 50 pps, no loss on the LAN, one 3.2 s Wi-Fi stall recovered by TCP |
 | 6 — Integration testing | TST-06 | Critical defect remediation | Complete: earlier networking and single-phone fixes plus the revised private-call and lobby-invitation behavior | Partially verified: Python 86 and Android JVM 25 pass. Owner confirmed the physical idle-call retest on server 1.2.3. Wi-Fi transitions still need physical checks |
-| 7 — Finalization | FIN-01 | Final APK compilation | Complete: `release/NetVoice.apk` rebuilt as versionCode 7 / 1.2.2 | Partially verified [auto]: `apksigner verify` (v2, same local debug certificate), metadata checked, SHA-256 recorded. Physical installation of 1.2.2 pending |
+| 7 — Finalization | FIN-01 | Final APK compilation | Complete: `release/NetVoice.apk` built as versionCode 8 / 1.3.0 | Partially verified [auto]. Build, version metadata, v2/v3 signature with the previous certificate, and SHA-256 checked. Physical installation of 1.3.0 pending |
 | 7 — Finalization | FIN-02 | Technical documentation | In progress: deployment and user documentation cover offline, routed and isolated networks, current IPv4 display, connection recovery and approved network use | Not verified: final pass after physical invitation and networking checks |
 | 7 — Finalization | FIN-03 | Final demonstration | Not started | Not started |
 
@@ -98,7 +98,7 @@ These requirements have their own implementation and verification status. The or
 | Server-authoritative invitations for group and private receivers, bounded acceptance during speech, atomic switching and original restoration | Complete in server 1.3.0 | Verified [auto] with hub and real TCP/UDP tests. [N-phone] pending. |
 | Opt-in Android Background Listening, microphone restricted to foreground PTT, and same-session continuity while the connection remains live | Complete in Android 1.3.0 | Verified [auto] for lifecycle and microphone policy. Device lifecycle and playback pending. |
 | Local request and service notifications, playback isolation on switch or reconnect, and clean stop | Complete in Android 1.3.0 | Verified [auto] for action validation and a simulated playback queue. Physical notification and audio checks pending. |
-| Regression, Linux container, offline LAN, screen-off reception, performance, and release compatibility | In progress | [auto] Python phase suite passed. Android, Linux container, and physical checks pending. |
+| Regression, Linux container, offline LAN, screen-off reception, performance, and release compatibility | Automated checks and signed APK completed. Physical test execution is pending. | [auto] 91 Python tests each on Windows, Ubuntu WSL2, and isolated Docker. TCP 6000 and UDP 6001 passed on WSL2 and Docker loopback. 32 Android JVM tests, release build, signing, and metadata checks passed. Docker host port publishing and physical checks are pending. |
 
 ## Progress
 

@@ -8,6 +8,30 @@ Evidence labels: **[auto]** automated/simulated clients, **[1-phone]** one physi
 
 **Phase 2 [auto, Android JVM]**. From `android/`, cached Gradle 9.3.1 ran `gradle.bat --gradle-user-home .gradle/netvoice-reliability --offline --no-daemon --console=plain --no-problems-report '-Pkotlin.compiler.execution.strategy=in-process' :app:testDebugUnitTest :app:assembleDebug`. All **32 JVM tests** passed and the debug APK built. New tests exercised service request ownership, foreground-only capture admission, stale invitation actions and deduplication, and reset of a simulated output queue with delayed packets across membership changes. The run issued an SDK XML toolchain warning. The Android framework service, notification drawer, and hardware audio path require device checks.
 
+### Phase 3 release and Linux checks
+
+| Check | Observed result |
+|---|---|
+| Windows backend [auto] | `python -B -m unittest discover -s server/tests` passed all **91 tests**. `python -B server/main.py --version` reported **1.3.0**. |
+| Android release build [auto] | Cached Gradle 9.3.1 ran `gradle.bat --gradle-user-home .gradle/netvoice-reliability --offline --no-daemon --console=plain --no-problems-report '-Pkotlin.compiler.execution.strategy=in-process' :app:testDebugUnitTest :app:assembleRelease`. Release assembly and vital lint passed. The JVM task was up to date from the Phase 2 run. |
+| APK metadata and signing [auto] | `aapt2 dump badging` reported `com.netvoice.app`, version 1.3.0, versionCode 8, min SDK 26, and target SDK 37. The sandbox used a different default debug certificate. The release APK was signed again with the existing development key. `apksigner verify --verbose --print-certs` passed v2 and v3 and matched the previous certificate SHA-256 `60afc201…d167`. See `release/SHA256SUMS.txt`. |
+| Linux environment | `wsl.exe --list --verbose` reported Ubuntu on **WSL2**. `/etc/os-release` reported **Ubuntu 26.04 LTS (Resolute Raccoon)** and `uname -r` reported `6.18.33.1-microsoft-standard-WSL2`. Docker client and server reported **29.6.1** and `docker compose version` reported **v5.2.0**. |
+| Direct Ubuntu WSL2 [auto, simulated clients] | `wsl.exe -d Ubuntu --exec python3 -B -m unittest discover -s server/tests` passed all **91 tests** using Python 3.14.4. The disposable smoke script (`wsl.exe -d Ubuntu --exec python3 -B server/__pycache__/linux-port-smoke.py`) started `python3 -B server/main.py --host 127.0.0.1 --stats-interval 0`. Two simulated clients connected on **TCP 6000**, registered with acknowledgements on **UDP 6001**, received each other's PCM frames, and exited cleanly. |
+| Isolated Docker on Ubuntu WSL2 [auto, simulated clients] | `wsl.exe -d Ubuntu --exec /usr/bin/timeout 45 /bin/sh server/__pycache__/linux-docker-smoke.sh` ran the same suite and port smoke in containers using Ubuntu's Python 3.14.4 with read-only mounts and `--network none`. All **91 tests** passed. The server handled control on **TCP 6000** and relayed PCM in both directions on **UDP 6001** before shutting down cleanly. The isolated container could not resolve its hostname for the optional address display. Host port publishing and LAN reachability were outside this smoke test. |
+| Physical devices | `adb devices -l` listed no devices. Physical installation, audio, notifications, original-to-new mixed APKs, and device lifecycle remain pending. |
+
+### Pending physical verification for 1.3.0
+
+Use the signed APK and server 1.3.0 on an existing permitted LAN. Record the server version, device models, Android versions, and each phone's Wi-Fi band. Keep earlier test evidence in its original version context.
+
+| Required setup | Checks |
+|---|---|
+| Three phones | Idle-to-idle and group-to-idle immediate calls, idle-to-group and group-to-group invitations, third-party invitation to a private session, existing speech while pending, accept during speech, decline, expiry, cancel, simultaneous and reciprocal requests, disconnect during invitation, repeated group and lobby restoration, exclusive membership, and no cross-session audio |
+| Two or more phones, with one receiver minimized or locked | Group and private reception in another app, screen-off reception after 1, 5, 15, 30, and 60 minutes, mute and unmute, the incoming caller name and both notification actions, expiration cleanup, and explicit disconnect |
+| Same devices in operating-system and link failure scenarios | Compare Background Listening on and off, force-stop, Doze and battery saver, Wi-Fi interruption and restoration, internet and mobile data unavailable with LAN intact, and server restart. Observe PTT release, microphone activity, reconnection, and TCP/UDP registration count |
+| Four phones | Two simultaneous private sessions with independently paced speakers, and no audio forwarding between sessions |
+| Matching foreground and background measurements | Compare mouth-to-ear and PTT response times, losses and sequence gaps, jitter trims, first and last words, echo and feedback, playback stalls and audio-focus conflicts, CPU, memory, battery, stability, and reconnect time. Record distributions and the fraction at or above 150 ms. The sub-150 ms physical target remains unverified |
+
 ## Audio latency investigation (server 1.2.3, Android 1.2.2, baseline fbc3083, 2026-12-09)
 
 The server was running 1.2.3 on TCP 6000 and UDP 6001. The release APK metadata identifies Android 1.2.2. The server baseline ran on a separate loopback instance. `adb devices -l` listed no phones, and the workspace had no acoustic recording for this release. The sub-150 ms mouth-to-ear target therefore has no physical baseline. This investigation changed no implementation, protocol, packet validation, or network and security settings.

@@ -6,6 +6,10 @@
 
 See `documentation/IMPLEMENTATION_TRACKER.md` for task-by-task implementation and verification status (32 tasks) and `documentation/TEST_REPORT.md` for actual test results. The protocol is specified in `protocol/README.md`.
 
+Server and Android **1.3.0** support invitations to people in a group or private call. Their conversation continues while the invitation is pending. If they accept during speech, the server waits for the affected transmissions to finish before it switches sessions. Calls to idle users start directly when the caller's floor is clear.
+
+**Background Listening** is off by default. Enable it in Android to keep listening on the LAN with the app minimized or the screen locked. The ongoing notification offers Mute, Unmute, Open NetVoice, and Disconnect. Local call invitations offer Accept and Decline where Android permits. See [the user manual](documentation/USER_MANUAL.md) and [verification status](documentation/TEST_REPORT.md#background-listening-and-connection-requests-2026-12-10).
+
 ## Documentation
 
 | Document | Audience |
@@ -50,7 +54,7 @@ Android (from `android\`):
 .\gradlew.bat :app:testDebugUnitTest :app:assembleRelease   # release build
 ```
 
-Debug APK: `android\app\build\outputs\apk\debug\app-debug.apk`. Release APK: `android\app\build\outputs\apk\release\app-release.apk`, signed with this machine's Android debug key so it updates the tested installs in place (see `documentation/DECISIONS.md`). The verified release build is committed as `release/NetVoice.apk` with its checksum in `release/SHA256SUMS.txt`.
+Debug APK: `android\app\build\outputs\apk\debug\app-debug.apk`. The signed release build is `android\app\build\outputs\apk\release\app-release.apk`. The repository packages it as [NetVoice.apk](release/NetVoice.apk) with a [SHA-256 checksum](release/SHA256SUMS.txt). The development signing certificate matches the prior APK for in-place updates. Physical installation and background behavior for 1.3.0 are tracked in the test report.
 
 Python tests (from the repository root):
 

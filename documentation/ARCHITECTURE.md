@@ -34,20 +34,21 @@ All relay state and socket I/O run on one asyncio event loop. Adapter reads run 
 |---|---|
 | `MainActivity.kt` | Three screens: connection, channels & people (selection), push-to-talk |
 | `ui/Ui.kt` | Dark palette and view helpers (platform views, no AndroidX) |
-| `NetVoiceClient.kt` | Controller: connection state machine, reconnection, roster/session state, PTT logic; publishes immutable `UiState` |
+| `NetVoiceClient.kt` | Process-wide LAN controller for connection, reconnection, roster, invitations, playback, and PTT. Publishes immutable `UiState` to the Activity and service |
+| `NetVoiceService.kt` | User-started, non-sticky `mediaPlayback` foreground service. Consumes the controller's state and routes local notification actions |
 | `net/ControlConnection.kt` | TCP socket with reader and writer threads, bounded send queue |
 | `net/VoiceSocket.kt` | UDP socket: REGISTER/ACK keepalive, audio send, receive filter (server address/port, packet validity) |
 | `net/NetworkHelper.kt` | Observes Wi-Fi IPv4 changes and selects a Wi-Fi link, including Wi-Fi without internet |
 | `audio/AudioCapture.kt` | `AudioRecord` 16 kHz mono PCM16, 640-byte frames; source `MIC` (fallback `VOICE_COMMUNICATION`); logs per-burst RMS/peak level |
 | `audio/JitterBuffer.kt` | Ordering, loss concealment, stale-burst rejection, bounded latency |
-| `audio/AudioPlayer.kt` | `AudioTrack` streaming playback on the loudspeaker |
+| `audio/AudioPlayer.kt`, `audio/PlaybackSession.kt` | Loudspeaker playback, session-aware UDP admission, and synchronized jitter and `AudioTrack` resets |
 | `protocol/Protocol.kt` | Constants, packet codec, framing, input validation |
 
 Client threads:
 
 | Thread | Work |
 |---|---|
-| main | UI rendering and touch input |
+| main | UI rendering, touch input, service lifecycle, and local notifications |
 | `nv-controller` | Every state change (one thread, no races); heartbeat, voice-link monitor, reconnect timer |
 | `nv-tcp-read` / `nv-tcp-write` | Control socket I/O |
 | `nv-udp-recv` / `nv-udp-register` | Voice receive; registration keepalive every 1 s until acknowledged, then every 5 s |
@@ -56,15 +57,23 @@ Client threads:
 
 Each connection has a generation number and one Wi-Fi link for both TCP and UDP. The client prefers a Wi-Fi subnet containing the server address when choosing among multiple links. If the selected link disappears or its IPv4 configuration changes, the client closes both sockets before selecting a link again. It ignores callbacks from older generations.
 
+### Background Listening
+
+Background Listening defaults to off. Enabling it while connected, or connecting with it enabled, starts the foreground service from visible user interaction. The service keeps the same LAN controller live when the Activity stops. Reopening the Activity adds a state listener to that controller. With the option off, the controller closes the LAN link on background entry and resumes on return. Disconnect stops retries, playback, and the service.
+
+The ongoing notification reflects connection, session, and mute state. Mute stops playback while the TCP connection, UDP registration, and heartbeats continue. Each incoming invitation gets a local notification identified by its service instance, connection generation, and invitation ID. The client checks those identifiers and the deadline before sending an answer. The server checks the invitation role, ID, and deadline again. Accepting while speech continues clears the answer notification and shows waiting status in the app.
+
+Only a focused and resumed Activity with a deliberate PTT press can start capture after a server grant. Losing focus releases the floor and stops capture. A session transition serializes UDP admission with clearing the jitter buffer and pausing and flushing `AudioTrack`. Reconnect discards the old connection's packets and audio before opening a new playback path.
+
 ## Voice path and latency
 
 1. Press and hold → `talk_request` (TCP). The server grants the floor with a new `burst_id`.
 2. `AudioRecord` delivers 20 ms frames; each becomes one 660-byte UDP datagram (20-byte header + 640 bytes PCM).
 3. The server checks the registered endpoint, session, speaker, burst, replay window and per-client rate, then forwards the unchanged datagram to the other session members.
-4. Receivers accept only packets for their current session and the newest burst. Packets go into a jitter buffer that starts playback after 3 frames (60 ms) and conceals isolated losses.
+4. Receivers admit packets for their current session. A jitter buffer reorders packets, prebuffers three frames at a 20 ms cadence, rejects stale bursts, and conceals isolated losses.
 5. Release → capture stops after its last frame → `talk_release`.
 
-Designed buffering is about 60 ms of jitter buffer plus the `AudioTrack` buffer and capture buffer. End-to-end latency has **not** been measured on phones yet.
+The latency target is below 150 ms mouth-to-ear on a normal LAN. Capture startup, jitter queueing, and the `AudioTrack` output contribute independently. Physical end-to-end measurements are pending.
 
 ## Bandwidth
 
@@ -72,7 +81,7 @@ Payload 256 kbps per speaker (PCM, no compression); about 275 kbps per stream at
 
 ## Sessions and speaking permission
 
-See `protocol/README.md` §4. Groups are server channels (default General, Staff, Trainees). Connected users can stay idle in the lobby. The server opens a direct session immediately for an idle receiver if the caller's channel is clear. A receiver in a group gets an invitation and can accept or decline. The server defers session changes while an affected group has an active speaker. Unanswered invitations expire after 30 s. Ending a private call restores each connected user's previous group or lobby state. Each user can be in one session and have one pending invitation. With `--floor session` (default) each session has its own speaker. With `--floor global` only one person on the server may speak at a time.
+See `protocol/README.md` §4. The server opens a direct session for an idle receiver if the caller's floor is clear. A receiver in a group or private call receives an invitation. Both conversations remain active until acceptance, and an unanswered invitation expires after 30 s. Acceptance during speech reserves the affected floors for up to 60 s while their current bursts finish. The server then switches both users atomically and notifies any displaced private partner. A timeout releases those reservations and keeps the existing sessions. Each user has at most one session and one live invitation. Ending a private call or being displaced restores the original group or lobby even after repeated switches. The default floor applies per session, and `--floor global` limits speech to one speaker on the server.
 
 ## Failure handling
 
@@ -83,4 +92,6 @@ See `protocol/README.md` §4. Groups are server channels (default General, Staff
 | Phone disappears without closing TCP | Server times it out after 15 s, releases its floor, closes its pending invitation, and closes its direct call (the other user returns to their previous group) |
 | Speaker holds the button too long | Server revokes after 60 s (`talk_revoked`) |
 | Malformed, spoofed, stale, or flooding packets | Rejected and counted; never forwarded |
-| App goes to the background | Disconnects (background voice is out of scope); reconnects and rejoins the last group on return. "Background" means no started activity instance: overlapping instances (e.g. a notification relaunching the task) are counted, and only the instance that currently owns the UI listener can detach it |
+| App goes to the background | Releases PTT. With Background Listening enabled, keeps the existing connection and session while the system permits network access. With it off, disconnects and reconnects on return |
+| Actual TCP connection is lost | The server closes pending invitations and private calls. The client reconnects and rejoins its original group or the lobby |
+| Android force-stops the app | Audio and notifications stop. The service requires another user-initiated start |

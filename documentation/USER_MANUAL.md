@@ -6,7 +6,7 @@ NetVoice turns your Android phone into a walkie-talkie that works over an approv
 
 - Connect to the Wi-Fi that can reach the NetVoice laptop. A permitted route can also reach a server on another local network.
 - Ask the coordinator for the current **server IP address** shown in the laptop's console.
-- Keep NetVoice open on screen while using it. If you switch to another app or turn off the screen, NetVoice pauses and reconnects when you come back.
+- By default, NetVoice pauses when you leave the app and reconnects when you come back. Enable **Background Listening** if you want to keep hearing the conversation while you use another app or lock the screen.
 
 ## 1. Connect
 
@@ -24,16 +24,14 @@ If the laptop's IP changes, replace the saved **Server IP address** with the cur
 After connecting you see two lists:
 
 - **Group channels** — tap a group (for example *General*, *Staff*, *Trainees*) to join it. Everyone in the group hears whoever is speaking.
-- **People** — tap a person to request a **private call**. A call to someone marked **Idle · online** starts immediately when your channel is clear. Someone in a channel receives an invitation.
-  - While the invitation is pending, a banner shows **Calling … — Cancel invitation**. You both stay in your groups and keep hearing them.
-  - The invited person sees **… invites you to a private call** with **Accept** and **Decline** (the phone vibrates).
-  - The invited person taps **Accept** to start the call or **Decline** to stay put. An unanswered invitation expires after 30 s. Tapping the caller's name brings the invitation back.
-  - Wait until both affected channels are clear before starting a call. Someone who is speaking, in a private call, or handling another invitation is busy.
-  - After the speaker releases PTT, either person can tap **End private call**. Each person returns to their previous channel or to the lobby if they were idle.
+- **People** — tap a person to request a **private call**. A call to someone marked **Idle · online** starts immediately when your channel is clear. Someone in a group or private call receives an invitation.
+  - While the invitation is pending, each person stays in their current conversation. The caller can use **Cancel invitation**. The receiver can use **Accept** or **Decline**. An unanswered invitation expires after 30 s.
+  - If the receiver accepts while someone is speaking in an affected session, the app waits for speech to finish. If the switch times out after 60 s, both users stay where they are.
+  - When a private call ends or someone switches away, the other person returns to their original group or lobby and sees that the call ended. The user who switches keeps their original return destination for when the new call ends.
 
 You can stay online in the lobby without joining a channel. You still appear in **People** and can start or receive private calls. If you tap **Leave channel** while someone is inviting you, that invitation closes. Their next call can reach you immediately. A red dot means someone is speaking, and an amber dot marks a pending invitation.
 
-You can be in one group or one private call at a time. End your private call before joining a group or calling someone else.
+You can be in one group or one private call at a time. End your private call before joining a group directly.
 
 ## 3. Talk
 
@@ -46,7 +44,15 @@ Only one person can talk at a time in a channel. If someone else is talking, the
 
 Incoming voice plays from the loudspeaker. Use the phone's **volume buttons** to adjust it.
 
-## 4. Leave or disconnect
+## 4. Listen in the background
+
+Turn on **Background Listening** on the Connect or Channels screen. On Android 13 and later, allow notifications to use the controls outside the app. With a working LAN connection, the service can receive live voice with NetVoice minimized, another app open, or the screen locked.
+
+- The ongoing NetVoice notification shows the connection, current group or private call, and whether playback is muted. **Mute** silences playback while keeping the connection. **Unmute** resumes live reception. Use **Open NetVoice** to talk and **Disconnect** to sign out and stop background listening.
+- An incoming invitation displays the caller's name and **Accept** and **Decline** where Android permits. Idle receivers connect directly. Exit the app or lock the screen to listen without leaving the microphone active.
+- A lost connection ends the current private call. NetVoice can reconnect and rejoin your prior group or lobby when the Wi-Fi and server come back. Android battery restrictions can interrupt reception. A force-stopped or completely powered-off phone cannot receive live voice.
+
+## 5. Leave or disconnect
 
 - **Leave channel** returns you to the lobby, where you stay online. **End private call** restores each person's previous channel or lobby state.
 - **◀ Channels** shows the lists. The current channel card means you are still in that channel. Tap **Leave channel** to become idle.
@@ -62,9 +68,10 @@ Incoming voice plays from the loudspeaker. Use the phone's **volume buttons** to
 | X is speaking | Wait until the channel is clear |
 | Talk time limit reached | Release and press again to continue |
 | Microphone permission denied | You can listen but not talk; allow the microphone in Settings |
-| X declined the private call / X did not answer | Your invitation ended; you are still in your group |
+| X declined the private call / X did not answer | Your invitation ended, and your current session continues |
 | You missed a private call invitation from X | An invitation expired after 30 s without an answer |
-| X is speaking; try again when they finish | Wait for the current speaker to finish, then retry your request. Any pending invitation stays open |
+| X is speaking; try again when they finish | Wait for the current speaker to finish before retrying an immediate call or ending a private session |
+| A private call is waiting for the channel to clear | Finish the current transmission. The accepted call switches when the affected floors are free |
 | Answer or cancel the current private call invitation first | Only one invitation at a time |
 | Private call ended · back in General | The call ended and you returned to your previous group |
 
