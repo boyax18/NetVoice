@@ -3,6 +3,7 @@ package com.netvoice.app
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Client-side handling of the `invite` / `invite_closed` messages (protocol/README.md §4.3). */
@@ -24,6 +25,17 @@ class InvitationsTest {
         assertNull(Invitations.parse(invite("incoming").apply { remove("invite_id") }))
         assertNull(Invitations.parse(invite("incoming").apply { remove("peer_name") }))
         assertNull(Invitations.parse(invite("incoming").put("type", "session")))
+    }
+
+    @Test
+    fun acceptedInvitationWaitsForTheFloorAndOnlyTheCallerCanCancel() {
+        val parsed = Invitations.parse(invite("outgoing").put("type", "invite_waiting").put("timeout_ms", 60000))!!
+        val state = UiState(link = Link.CONNECTED, connectionGeneration = 3, invitation = parsed)
+        val key = InvitationKey(3, 7)
+        assertTrue(parsed.waiting)
+        assertEquals(60000L, parsed.timeoutMs)
+        assertTrue(InvitationAction.CANCEL.matches(state, key, 100))
+        assertNull(ListeningInvitation.from(state.copy(invitation = parsed.copy(incoming = true)), 100))
     }
 
     @Test

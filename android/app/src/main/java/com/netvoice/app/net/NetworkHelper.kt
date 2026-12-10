@@ -13,13 +13,13 @@ import java.nio.ByteBuffer
 
 internal object NetworkHelper {
     /** One passive observer for the process-wide client, delivered on its controller thread. */
-    fun observe(context: Context, handler: Handler, changed: (Network, Set<WifiAddress>) -> Unit) {
-        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return
+    fun observe(context: Context, handler: Handler, changed: (Network, Set<WifiAddress>) -> Unit): (() -> Unit)? {
+        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return null
         val request = NetworkRequest.Builder()
             .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
             .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
             .build()
-        cm.registerNetworkCallback(request, object : ConnectivityManager.NetworkCallback() {
+        val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
                 val addresses = properties.linkAddresses.mapNotNull { link ->
                     (link.address as? Inet4Address)?.let { WifiAddress(it, link.prefixLength) }
@@ -28,7 +28,9 @@ internal object NetworkHelper {
             }
 
             override fun onLost(network: Network) = changed(network, emptySet())
-        }, handler)
+        }
+        cm.registerNetworkCallback(request, callback, handler)
+        return { cm.unregisterNetworkCallback(callback) }
     }
 }
 
@@ -55,6 +57,8 @@ internal class WifiSelection<T> {
     }
 
     fun isCurrent(link: WifiLink<T>): Boolean = links[link.network] == link
+
+    fun clear() = links.clear()
 
     // Prefer a directly attached subnet when several Wi-Fi links are available. Otherwise allow routing.
     fun select(host: Inet4Address?): WifiLink<T>? = links.values.maxByOrNull { link ->

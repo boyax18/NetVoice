@@ -16,6 +16,7 @@ import kotlin.math.sqrt
  * The caller must hold RECORD_AUDIO before calling [start].
  */
 class AudioCapture(
+    private val startRecording: (AudioRecord) -> Boolean,
     private val onFrame: (frame: ByteArray, sequence: Int) -> Unit,
     private val onError: (String) -> Unit,
 ) {
@@ -83,7 +84,7 @@ class AudioCapture(
         var sumSquares = 0.0
         var samples = 0L
         try {
-            record.startRecording()
+            if (!running || !startRecording(record)) return
             if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
                 onError("Microphone is in use by another app")
                 return

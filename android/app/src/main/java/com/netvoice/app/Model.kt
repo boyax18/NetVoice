@@ -42,4 +42,7 @@ data class UiState(
     val maxTalkMs: Long = 60000,
     val reconnectAttempt: Int = 0,
     val invitation: Invitation? = null,
+    val backgroundListening: Boolean = false,
+    val muted: Boolean = false,
+    val connectionGeneration: Int = 0,
 )

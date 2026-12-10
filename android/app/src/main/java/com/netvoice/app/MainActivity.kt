@@ -9,6 +9,7 @@ import android.media.AudioManager
 import android.media.MediaRecorder
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.InputFilter
 import android.text.InputType
 import android.text.method.DigitsKeyListener
@@ -26,6 +27,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
@@ -50,6 +52,9 @@ class MainActivity : Activity() {
     private enum class Screen { CONNECT, LOBBY, TALK }
 
     private lateinit var client: NetVoiceClient
+    private lateinit var connectListening: Switch
+    private lateinit var lobbyListening: Switch
+    private var resumed = false
     private lateinit var container: FrameLayout
     private var screen = Screen.CONNECT
     private var lastSessionId: Long? = null
@@ -134,6 +139,24 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         client.activityStarted(stateListener)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        if (hasWindowFocus()) client.activityResumed(stateListener)
+    }
+
+    override fun onPause() {
+        resumed = false
+        client.activityPaused(stateListener)
+        super.onPause()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (resumed && hasFocus) client.activityResumed(stateListener)
+        else client.activityPaused(stateListener)
     }
 
     override fun onStop() {
@@ -230,6 +253,8 @@ class MainActivity : Activity() {
         form.addView(connectButton)
         cancelReconnect = actionButton("Cancel reconnect", Palette.RED, filled = false) { client.disconnect() }
         form.addView(cancelReconnect.margins(top = 8))
+        connectListening = listeningSwitch()
+        form.addView(connectListening.margins(top = 12))
         root.addView(form)
 
         connectError = label("", 15f, Palette.RED).apply { visibility = View.GONE }
@@ -260,6 +285,8 @@ class MainActivity : Activity() {
         root.addView(header)
         lobbyStatus = label("", 14f, Palette.GREEN, bold = true)
         root.addView(lobbyStatus.margins(top = 8))
+        lobbyListening = listeningSwitch()
+        root.addView(lobbyListening.margins(top = 8))
         lobbyNotice = noticeView()
         root.addView(lobbyNotice.margins(top = 8))
         lobbyInvite = InviteBanner()
@@ -281,7 +308,7 @@ class MainActivity : Activity() {
         root.addView(groupList.margins(top = 8))
 
         root.addView(label("People", 18f, Palette.TEXT, bold = true).margins(top = 20))
-        root.addView(label("Call someone who is idle, or invite someone who is in a channel.",
+        root.addView(label("Call someone who is idle, or invite someone in a channel or private call.",
             13f, Palette.MUTED))
         userList = vertical()
         root.addView(userList.margins(top = 8))
@@ -359,6 +386,22 @@ class MainActivity : Activity() {
     }
 
     // ------------------------------------------------------------------ actions
+    private fun listeningSwitch(): Switch = Switch(this).apply {
+        text = "Background Listening"
+        setTextColor(Palette.TEXT)
+        textSize = 16f
+        minHeight = dp(48)
+        isChecked = client.latest.backgroundListening
+        setOnClickListener {
+            client.setBackgroundListening(isChecked)
+            if (isChecked && Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+            }
+        }
+    }
+
     private fun onConnectPressed() {
         val name = Validation.username(usernameInput.text.toString())
         val host = Validation.ipv4(hostInput.text.toString())
@@ -408,6 +451,12 @@ class MainActivity : Activity() {
             } else {
                 client.notice("Microphone allowed. Press and hold to talk.")
             }
+            REQUEST_NOTIFICATIONS -> {
+                NetVoiceService.refreshNotifications()
+                if (Manifest.permission.POST_NOTIFICATIONS in denied) {
+                    client.notice("Allow NetVoice notifications to use listening and invitation controls outside the app.")
+                }
+            }
         }
     }
 
@@ -440,10 +489,13 @@ class MainActivity : Activity() {
     // ------------------------------------------------------------------ rendering
     private fun render(state: UiState) {
         val online = state.link == Link.CONNECTED
+        connectListening.isChecked = state.backgroundListening
+        lobbyListening.isChecked = state.backgroundListening
+        val keepAwake = online && !state.backgroundListening
         // Window flag changes trigger a window relayout, so only touch the flag on transitions.
-        if (online != keepScreenOn) {
-            keepScreenOn = online
-            if (online) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (keepAwake != keepScreenOn) {
+            keepScreenOn = keepAwake
+            if (keepAwake) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
 
@@ -578,7 +630,7 @@ class MainActivity : Activity() {
                     contentDescription = "${user.name}, $detail. " +
                         when {
                             inMyCall -> "Tap to open the call."
-                            group != null -> "Tap to invite to a private call."
+                            user.sessionId != null -> "Tap to invite to a private call."
                             else -> "Tap to call."
                         }
                 }.margins(bottom = 8),
@@ -673,36 +725,45 @@ class MainActivity : Activity() {
         private val title = label("", 17f, Palette.TEXT, bold = true)
         private val detail = label("", 14f, Palette.MUTED)
         private val answers = horizontal()
-        private val cancel = actionButton("Cancel invitation", Palette.RED, filled = false) { client.cancelInvite() }
+        private var key: InvitationKey? = null
+        private val cancel = actionButton("Cancel invitation", Palette.RED, filled = false) {
+            respond(InvitationAction.CANCEL)
+        }
+
+        private fun respond(action: InvitationAction) {
+            key?.let { client.answerInvite(action, it) }
+        }
 
         init {
             root.addView(title)
             root.addView(detail.margins(top = 4))
-            answers.addView(actionButton("Accept", Palette.GREEN) { client.acceptInvite() },
+            answers.addView(actionButton("Accept", Palette.GREEN) { respond(InvitationAction.ACCEPT) },
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = dp(8) })
-            answers.addView(actionButton("Decline", Palette.RED, filled = false) { client.declineInvite() },
+            answers.addView(actionButton("Decline", Palette.RED, filled = false) { respond(InvitationAction.DECLINE) },
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             root.addView(answers.margins(top = 12))
             root.addView(cancel.margins(top = 12))
         }
 
         fun render(state: UiState) {
-            val invite = state.invitation
+            val invite = state.invitation?.takeIf { SystemClock.elapsedRealtime() < it.deadlineMs }
+            key = invite?.let { InvitationKey(state.connectionGeneration, it.id) }
             root.visibility = if (invite == null) View.GONE else View.VISIBLE
             if (invite == null) return
-            val group = state.session?.takeIf { !it.isDirect }?.name
             val seconds = invite.timeoutMs / 1000
-            if (invite.incoming) {
+            if (invite.waiting) {
+                title.text = "Private call with ${invite.peerName}"
+                detail.text = "Accepted. Waiting for the current transmission to finish."
+            } else if (invite.incoming) {
                 title.text = "📞 ${invite.peerName} invites you to a private call"
-                detail.text = (if (group != null) "You stay in $group until you accept. " else "") +
+                detail.text = (if (state.session != null) "Your current conversation can continue. " else "") +
                     "The invitation expires after $seconds s."
             } else {
                 title.text = "📞 Calling ${invite.peerName}…"
                 detail.text = "Waiting for ${invite.peerName} to accept. " +
-                    (if (group != null) "You stay in $group until then. " else "") +
                     "The invitation expires after $seconds s."
             }
-            answers.visibility = if (invite.incoming) View.VISIBLE else View.GONE
+            answers.visibility = if (invite.incoming && !invite.waiting) View.VISIBLE else View.GONE
             cancel.visibility = if (invite.incoming) View.GONE else View.VISIBLE
         }
     }
@@ -710,6 +771,7 @@ class MainActivity : Activity() {
     private companion object {
         const val REQUEST_CONNECT = 1
         const val REQUEST_MIC = 2
+        const val REQUEST_NOTIFICATIONS = 3
         const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
         // MIC, not VOICE_COMMUNICATION: half-duplex PTT needs no echo cancellation, and on the Galaxy A17
         // VOICE_COMMUNICATION captured ~40 dB lower than MIC (see DECISIONS.md, AUD-01).

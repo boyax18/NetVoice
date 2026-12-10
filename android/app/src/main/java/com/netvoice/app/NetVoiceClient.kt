@@ -13,6 +13,7 @@ import android.util.Log
 import com.netvoice.app.audio.AudioCapture
 import com.netvoice.app.audio.AudioPlayer
 import com.netvoice.app.audio.JitterBuffer
+import com.netvoice.app.audio.PlaybackSession
 import com.netvoice.app.net.ControlConnection
 import com.netvoice.app.net.NetworkHelper
 import com.netvoice.app.net.VoiceSocket
@@ -29,6 +30,7 @@ import java.net.Inet4Address
 import java.net.ConnectException
 import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
+import java.util.UUID
 
 /**
  * NetVoice client controller. All state lives on one controller thread; network and audio threads post
@@ -43,16 +45,26 @@ class NetVoiceClient private constructor(private val context: Context) {
     private val handler = Handler(HandlerThread("nv-controller").apply { start() }.looper)
     private val main = Handler(Looper.getMainLooper())
 
+    private val preferences = context.getSharedPreferences("netvoice", Context.MODE_PRIVATE)
+    private val initial = UiState(backgroundListening = preferences.getBoolean(BACKGROUND_LISTENING, false))
+
     // Main thread only
     private var listener: Listener? = null
+    private var serviceListener: Listener? = null
+    private val listening = ListeningLifecycle()
     private var startedActivities = 0
-    var latest = UiState()
+    var latest = initial
         private set
+    private val pttForeground = PttForeground()
 
     // Controller thread only
-    private var state = UiState()
+    private var state = initial
     private var connection: ControlConnection? = null
     @Volatile private var generation = 0
+    private var activityVisible = false
+    private var backgroundToken: String? = null
+    private var releaseWifiObserver: (() -> Unit)? = null
+    private var wifiObservation = 0
     private val wifi = WifiSelection<Network>()
     private var connectionWifi: WifiLink<Network>? = null
     private var target: Inet4Address? = null
@@ -75,17 +87,24 @@ class NetVoiceClient private constructor(private val context: Context) {
     private var lastDiag = ""
     private var busyNotice: String? = null
 
-    // Read by the UDP receive thread
-    @Volatile private var activeSessionId = -1L
-    @Volatile private var selfId = -1L
+    // Serializes UDP admission with playback reset on mute, switch and reconnect.
+    private val receiveLock = Any()
+    private val playbackSession = PlaybackSession()
+    private var selfId = -1L
+    private var receiveMuted = false
 
     private val reconnectRunnable = Runnable { if (wanted && state.link == Link.RECONNECTING) openConnection() }
     private val requestTimeout = Runnable {
         if (state.ptt == Ptt.REQUESTING) update { copy(ptt = Ptt.IDLE, notice = "No response from the server") }
     }
 
-    init {
-        NetworkHelper.observe(context, handler, ::onWifiChanged)
+    private val invitationTimeout = Runnable {
+        val invite = state.invitation
+        if (invite != null && SystemClock.elapsedRealtime() >= invite.deadlineMs) {
+            update { copy(invitation = null, notice = Invitations.closedNotice(
+                if (invite.waiting) "switch_timeout" else "expired", invite.incoming, invite.peerName,
+            )) }
+        }
     }
 
     // ---------------------------------------------------------------- activity lifecycle (main thread)
@@ -101,43 +120,144 @@ class NetVoiceClient private constructor(private val context: Context) {
         if (startedActivities == 1) onForeground()
     }
 
+    fun activityResumed(l: Listener) {
+        pttForeground.resume(l)
+    }
+
+    fun activityPaused(l: Listener) {
+        if (pttForeground.pause(l)) pttUp()
+    }
+
     /** Called from Activity.onStop. Only clears the listener if this instance still owns it. */
     fun activityStopped(l: Listener, changingConfigurations: Boolean) {
         if (listener === l) listener = null
         startedActivities = maxOf(0, startedActivities - 1)
         if (startedActivities == 0 && !changingConfigurations) {
-            pttUp()
             onBackground()
         }
     }
 
-    // ---------------------------------------------------------------- public API (any thread)
+    // ---------------------------------------------------------------- UI and notification actions
 
-    fun connect(host: String, username: String) = handler.post { doConnect(host, username, resume = false) }
+    fun connect(host: String, username: String) {
+        handler.post { doConnect(host, username, resume = false) }
+        if (preferences.getBoolean(BACKGROUND_LISTENING, false)) requestListeningService()
+    }
     fun disconnect() = handler.post { userDisconnect() }
     fun joinGroup(id: Long) = handler.post { send(JSONObject().put("type", "join").put("session_id", id)) }
     /** Requests a private call. The server decides whether the receiver needs to accept. */
     fun call(userId: Long) = handler.post { send(JSONObject().put("type", "call").put("user_id", userId)) }
-    fun acceptInvite() = handler.post { answerInvite("call_accept", incoming = true) }
-    fun declineInvite() = handler.post { answerInvite("call_decline", incoming = true) }
-    fun cancelInvite() = handler.post { answerInvite("call_cancel", incoming = false) }
+    internal fun answerInvite(action: InvitationAction, key: InvitationKey) = handler.post {
+        if (action.matches(state, key, SystemClock.elapsedRealtime())) {
+            send(JSONObject().put("type", action.message).put("invite_id", key.id))
+        }
+    }
     fun leave() = handler.post { send(JSONObject().put("type", "leave")) }
     fun pttDown() = handler.post { onPttDown() }
     fun pttUp() = handler.post { onPttUp() }
     fun clearNotice() = handler.post { if (state.notice != null) update { copy(notice = null) } }
     fun notice(text: String) = handler.post { update { copy(notice = text) } }
 
-    /** App left the foreground: no background voice. Disconnect and remember to reconnect. */
+    // Foreground service requests and callbacks run on the main thread.
+    fun setBackgroundListening(enabled: Boolean) {
+        preferences.edit().putBoolean(BACKGROUND_LISTENING, enabled).apply()
+        handler.post { update { copy(backgroundListening = enabled) } }
+        if (enabled) {
+            if (latest.link != Link.DISCONNECTED) requestListeningService()
+        } else {
+            listening.token?.let(::stopListeningService)
+            setMuted(false)
+        }
+    }
+
+    private fun requestListeningService() {
+        val token = UUID.randomUUID().toString()
+        if (!listening.request(token)) return
+        handler.post { backgroundToken = token }
+        main.postDelayed({
+            if (listening.expireStart(token)) finishListeningRequest(token, "Background Listening could not start.")
+        }, SERVICE_START_TIMEOUT_MS)
+        try {
+            context.startForegroundService(NetVoiceService.startIntent(context, token))
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Could not start Background Listening", e)
+            listeningServiceFailed(token)
+        }
+    }
+
+    internal fun listeningServiceFailed(token: String) {
+        if (listening.release(token)) finishListeningRequest(token, "Background Listening could not start.")
+    }
+
+    internal fun attachListeningService(token: String, l: Listener): Boolean {
+        if (!listening.promote(token)) return false
+        serviceListener = l
+        l.onState(latest)
+        handler.post {
+            if (!wanted) main.post { stopListeningService(token) }
+        }
+        return true
+    }
+
+    internal fun listeningServiceEnded(token: String) {
+        if (listening.release(token)) finishListeningRequest(token)
+    }
+
+    private fun stopListeningService(token: String) {
+        if (!listening.release(token)) return
+        finishListeningRequest(token)
+        NetVoiceService.stopActive(token)
+    }
+
+    private fun finishListeningRequest(token: String, error: String? = null) {
+        serviceListener = null
+        handler.post {
+            if (backgroundToken != token) return@post
+            backgroundToken = null
+            pauseIfNoOwner()
+            if (error != null) update { copy(notice = error) }
+        }
+    }
+
+    fun setMuted(muted: Boolean) = handler.post {
+        if (state.muted == muted) return@post
+        synchronized(receiveLock) {
+            receiveMuted = muted
+            if (muted) player.stop() else if (voice != null) player.start()
+        }
+        update { copy(muted = muted) }
+    }
+
     private fun onBackground() = handler.post {
+        activityVisible = false
+        onPttUp()
+        pauseIfNoOwner()
+    }
+
+    private fun pauseIfNoOwner() {
+        if (shouldKeepConnection(activityVisible, backgroundToken != null)) return
         if (wanted) {
             resumeOnForeground = true
             closeConnection(sendBye = state.link == Link.CONNECTED)
             wanted = false
             update { copy(link = Link.DISCONNECTED, notice = "Paused while NetVoice is in the background") }
         }
+        if (!wanted && releaseWifiObserver != null) {
+            wifiObservation++
+            releaseWifiObserver?.invoke()
+            releaseWifiObserver = null
+            wifi.clear()
+        }
     }
 
     private fun onForeground() = handler.post {
+        activityVisible = true
+        if (releaseWifiObserver == null) {
+            val observation = ++wifiObservation
+            releaseWifiObserver = NetworkHelper.observe(context, handler) { network, addresses ->
+                if (observation == wifiObservation) onWifiChanged(network, addresses)
+            }
+        }
         if (resumeOnForeground) {
             resumeOnForeground = false
             doConnect(state.host, state.username, resume = true)
@@ -295,6 +415,7 @@ class NetVoiceClient private constructor(private val context: Context) {
                 handler.postDelayed(reconnectRunnable, delay)
             }
         }
+        if (!wanted) backgroundToken?.let { token -> main.post { stopListeningService(token) } }
     }
 
     private fun userDisconnect() {
@@ -303,12 +424,15 @@ class NetVoiceClient private constructor(private val context: Context) {
         lastGroupId = null
         sessionToken = null
         closeConnection(sendBye = state.link == Link.CONNECTED)
-        update { copy(link = Link.DISCONNECTED, error = null, notice = null) }
+        synchronized(receiveLock) { receiveMuted = false }
+        update { copy(link = Link.DISCONNECTED, error = null, notice = null, muted = false) }
+        backgroundToken?.let { token -> main.post { stopListeningService(token) } }
     }
 
     private fun closeConnection(sendBye: Boolean) {
         handler.removeCallbacks(reconnectRunnable)
         handler.removeCallbacks(requestTimeout)
+        handler.removeCallbacks(invitationTimeout)
         val conn = connection
         connection = null
         connectionWifi = null
@@ -319,14 +443,16 @@ class NetVoiceClient private constructor(private val context: Context) {
         voice?.close()
         voice = null
         stopTalking(sendRelease = false)
-        player.stop()
-        jitter.reset()
-        activeSessionId = -1
-        selfId = -1
+        synchronized(receiveLock) {
+            playbackSession.clear()
+            selfId = -1
+            player.stop()
+        }
         pttHeld = false
         state = state.copy(
             users = emptyList(), groups = emptyList(), session = null, ptt = Ptt.IDLE,
             voiceReady = false, voiceDelayed = false, selfId = null, invitation = null, notice = null,
+            connectionGeneration = 0,
         )
     }
 
@@ -349,7 +475,7 @@ class NetVoiceClient private constructor(private val context: Context) {
             "talk_granted" -> onGranted(message.getLong("session_id"), message.getLong("burst_id"))
             "talk_denied" -> onDenied(message)
             "talk_revoked" -> onRevoked(message.getLong("burst_id"))
-            "invite" -> onInvite(message)
+            "invite", "invite_waiting" -> onInvite(message)
             "invite_closed" -> onInviteClosed(message)
             "error" -> onServerError(message)
             "bye" -> byeReason = message.optString("reason")
@@ -362,33 +488,36 @@ class NetVoiceClient private constructor(private val context: Context) {
         val selected = connectionWifi ?: return
         val gen = generation
         val id = m.getLong("client_id")
-        selfId = id
+        synchronized(receiveLock) { selfId = id }
         sessionToken = m.getString("session_token")
         established = true
         reconnectAttempt = 0
         val token = hexToBytes(m.getString("udp_token"))
         val udpPort = m.getInt("udp_port")
-        jitter.reset()
         try {
             voice = VoiceSocket(conn.host, udpPort, id, token, selected.network, onFailure = { error ->
                 handler.post { if (gen == generation) onVoiceFailure(error, udpPort) }
             }) { packet ->
-                if (gen == generation && packet.sessionId == activeSessionId && packet.clientId != selfId) {
-                    jitter.push(packet.burstId, packet.sequence, packet.payload, SystemClock.elapsedRealtime())
+                synchronized(receiveLock) {
+                    if (gen == generation && packet.clientId != selfId &&
+                        playbackSession.admits(packet.sessionId, packet.burstId) && !receiveMuted
+                    ) {
+                        player.push(packet.burstId, packet.sequence, packet.payload, SystemClock.elapsedRealtime())
+                    }
                 }
             }.also { it.start() }
         } catch (e: Exception) {
             onVoiceFailure(e, udpPort)
             return
         }
-        player.start()
+        if (!state.muted) player.start()
         Log.i(TAG, "welcome: client_id=$id floor=${m.optString("floor_scope")}")
         update {
             copy(
                 link = Link.CONNECTED, selfId = id, username = m.getString("username"), error = null,
                 floorScope = m.optString("floor_scope", "session"), maxTalkMs = m.optLong("max_talk_ms", 60000),
                 reconnectAttempt = 0,
-                voicePort = udpPort,
+                voicePort = udpPort, connectionGeneration = gen,
             )
         }
         startVoiceMonitor(gen, SystemClock.elapsedRealtime())
@@ -438,13 +567,15 @@ class NetVoiceClient private constructor(private val context: Context) {
         var notice = clearBusyNoticeIfIdle(state.users, session)
         if (session?.id != old?.id) {
             stopTalking(sendRelease = false) // leaving a session releases the floor on the server
-            activeSessionId = session?.id ?: -1
-            jitter.reset()
+            synchronized(receiveLock) {
+                playbackSession.move(session?.id, session?.isDirect == false, old?.burstId)
+                player.reset()
+            }
             // Remember the actual group preceding this call, including a call received in the lobby
             // before an automatic group rejoin reaches the server.
             lastGroupId = when (session?.kind) {
                 "group" -> session.id
-                "direct" -> old?.takeIf { it.kind == "group" }?.id
+                "direct" -> if (old?.isDirect == true) lastGroupId else old?.id
                 else -> null
             }
             notice = when {
@@ -476,14 +607,20 @@ class NetVoiceClient private constructor(private val context: Context) {
         }
         when {
             m.optBoolean("fatal") -> fatalError = text
-            code == "unknown_invite" -> update { copy(notice = text, invitation = null) }
             else -> update { copy(notice = text) }
         }
     }
 
     // ---------------------------------------------------------------- private-call invitations
     private fun onInvite(m: JSONObject) {
-        val received = Invitations.parse(m) ?: return
+        val now = SystemClock.elapsedRealtime()
+        val parsed = Invitations.parse(m) ?: return
+        val previous = state.invitation?.takeIf { it.id == parsed.id && it.waiting == parsed.waiting }
+        val deadline = minOf(now + parsed.timeoutMs, previous?.deadlineMs ?: Long.MAX_VALUE)
+        if (deadline <= now) return
+        val received = parsed.copy(deadlineMs = deadline)
+        handler.removeCallbacks(invitationTimeout)
+        handler.postDelayed(invitationTimeout, deadline - now)
         Log.i(TAG, "invitation ${received.id} ${if (received.incoming) "from" else "to"} ${received.peerName}")
         update { copy(invitation = received, notice = null) }
     }
@@ -491,16 +628,11 @@ class NetVoiceClient private constructor(private val context: Context) {
     private fun onInviteClosed(m: JSONObject) {
         val current = state.invitation ?: return
         if (m.optLong("invite_id") != current.id) return
+        handler.removeCallbacks(invitationTimeout)
         val reason = m.optString("reason")
         Log.i(TAG, "invitation ${current.id} $reason")
         val text = Invitations.closedNotice(reason, current.incoming, m.optString("peer_name", current.peerName))
         update { copy(invitation = null, notice = text ?: notice) }
-    }
-
-    private fun answerInvite(type: String, incoming: Boolean) {
-        val invitation = state.invitation ?: return
-        if (invitation.incoming != incoming) return
-        send(JSONObject().put("type", type).put("invite_id", invitation.id))
     }
 
     // ---------------------------------------------------------------- push-to-talk
@@ -508,6 +640,7 @@ class NetVoiceClient private constructor(private val context: Context) {
         context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     private fun onPttDown() {
+        if (!pttForeground.visible) return
         pttHeld = true
         val session = state.session
         when {
@@ -542,7 +675,7 @@ class NetVoiceClient private constructor(private val context: Context) {
         handler.removeCallbacks(requestTimeout)
         if (state.ptt == Ptt.TALKING && burst == grantedBurst) return // duplicate grant
         val release = JSONObject().put("type", "talk_release").put("session_id", sessionId).put("burst_id", burst)
-        if (sessionId != state.session?.id || !pttHeld || state.ptt != Ptt.REQUESTING) {
+        if (sessionId != state.session?.id || !pttForeground.visible || !pttHeld || state.ptt != Ptt.REQUESTING) {
             send(release) // button already released or session changed
             return
         }
@@ -556,7 +689,8 @@ class NetVoiceClient private constructor(private val context: Context) {
         talkSessionId = sessionId
         val gen = generation
         val c = AudioCapture(
-            onFrame = { frame, seq -> v.sendAudio(sessionId, burst, seq, frame) },
+            startRecording = { record -> pttForeground.startCapture(record::startRecording) },
+            onFrame = { frame, seq -> if (pttForeground.visible) v.sendAudio(sessionId, burst, seq, frame) },
             onError = { msg -> handler.post { if (gen == generation) onCaptureError(msg) } },
         )
         if (!c.start()) {
@@ -578,6 +712,7 @@ class NetVoiceClient private constructor(private val context: Context) {
             "busy" -> "${speaker ?: "Someone"} is speaking. Wait until the channel is clear."
             "global_busy" -> "${speaker ?: "Someone"} is speaking on another channel (one speaker at a time)."
             "udp_not_registered" -> "Voice link is not ready yet. Try again in a moment."
+            "switch_pending" -> "A private call is waiting for the channel to clear."
             else -> "You are not in this session."
         }
         busyNotice = if (m.optString("reason") in setOf("busy", "global_busy")) text else null
@@ -625,6 +760,7 @@ class NetVoiceClient private constructor(private val context: Context) {
         main.post {
             latest = snapshot
             listener?.onState(snapshot)
+            serviceListener?.onState(snapshot)
         }
     }
 
@@ -651,6 +787,8 @@ class NetVoiceClient private constructor(private val context: Context) {
         private const val MAX_BACKOFF_MS = 8000L
         private const val REQUEST_TIMEOUT_MS = 3000L
         private const val VOICE_CHECK_MS = 5000L
+        private const val SERVICE_START_TIMEOUT_MS = 6000L
+        private const val BACKGROUND_LISTENING = "background_listening"
         private val USER_ACTIONS = setOf("join", "call", "call_accept", "call_decline", "call_cancel", "leave", "talk_request")
 
         @SuppressLint("StaticFieldLeak") // holds the application context only
@@ -676,5 +814,5 @@ private fun hexToBytes(hex: String): ByteArray = ByteArray(hex.length / 2) {
 
 /** Version string without depending on generated BuildConfig. */
 internal object BuildConfigInfo {
-    const val VERSION = "1.2.2"
+    const val VERSION = "1.3.0"
 }

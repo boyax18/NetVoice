@@ -96,8 +96,8 @@ These requirements have their own implementation and verification status. The or
 | Requirement | Implementation | Verification |
 |---|---|---|
 | Server-authoritative invitations for group and private receivers, bounded acceptance during speech, atomic switching and original restoration | Complete in server 1.3.0 | Verified [auto] with hub and real TCP/UDP tests. [N-phone] pending. |
-| Opt-in Android Background Listening, microphone restricted to foreground PTT, and same-session continuity while the connection remains live | Not started | Pending [auto] and physical verification. |
-| Local request and service notifications, playback isolation on switch or reconnect, and clean stop | Not started | Pending [auto] and physical verification. |
+| Opt-in Android Background Listening, microphone restricted to foreground PTT, and same-session continuity while the connection remains live | Complete in Android 1.3.0 | Verified [auto] for lifecycle and microphone policy. Device lifecycle and playback pending. |
+| Local request and service notifications, playback isolation on switch or reconnect, and clean stop | Complete in Android 1.3.0 | Verified [auto] for action validation and a simulated playback queue. Physical notification and audio checks pending. |
 | Regression, Linux container, offline LAN, screen-off reception, performance, and release compatibility | In progress | [auto] Python phase suite passed. Android, Linux container, and physical checks pending. |
 
 ## Progress
