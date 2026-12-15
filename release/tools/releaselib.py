@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import zipfile
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -532,12 +533,15 @@ def verify_release_dir(directory: Path, channel: str, tag: str, trust: Trust | N
     return passed
 
 
-def git_state() -> tuple[str, list[str]]:
+def git_state(own_outputs: Iterable[Path] = ()) -> tuple[str, list[str]]:
+    """Returns HEAD and the paths `git status` reports, except the release files this run has just written."""
+    ignored = {Path(p).resolve() for p in own_outputs}
     try:
         commit = run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], env=public_env()).strip()
-        dirty = [line[3:] for line in run(["git", "-C", str(ROOT), "status", "--porcelain"], env=public_env()).splitlines() if line]
+        status = run(["git", "-C", str(ROOT), "status", "--porcelain", "--untracked-files=all"], env=public_env())
     except (ReleaseError, FileNotFoundError):
         return "unknown", []
+    dirty = [line[3:] for line in status.splitlines() if line and (ROOT / line[3:]).resolve() not in ignored]
     return commit, dirty
 
 

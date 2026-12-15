@@ -80,6 +80,11 @@ python release\tools\prepare_release.py verify release --channel stable --tag v1
 python release\tools\prepare_release.py verify release\update-test\1.4.0-test.2 --channel test --tag update-test
 ```
 
+**Prepared 2026-12-15** (second run, after the v3 correction): stable 1.4.0 (versionCode 11) in `release\`, APK
+SHA-256 `8547943a080b52c77b51edfb3ecd350517bd597266ac4d0d84fdf583e461e123`, and both test builds in
+`release\update-test\`. All three were re-verified independently (`TEST_REPORT.md`). Keep the `update-test` folder
+until UPD-13 is done: it is not in Git, and rebuilding the test builds needs the passwords again.
+
 Then commit the public trust files and the stable artifacts (Claude Code does this when asked):
 `release/trust/metadata-public-keys.txt`, `release/trust/netvoice-metadata-public-key.pem`, `release/netvoice.apk`,
 `release/version.json`, `release/version.json.sig`, `release/SHA256SUMS.txt`, `release/RELEASE_NOTES.md`,
@@ -187,11 +192,12 @@ Backups exist (owner-confirmed 2026-12-15). Keep them that way:
 - Keep both files from `C:\Users\ronal\.netvoice-signing\` in at least two offline locations (for example an
   encrypted USB drive and a second encrypted drive), and the passwords in a password manager, never next to the
   files.
-- To check a backup without exposing anything, run `keytool -list -v -keystore <backup copy>\netvoice-release.jks`
-  (it prompts for the password) and confirm that the SHA-256 fingerprint equals the one in
-  `release/trust/apk-signing-certificates.txt`. For the metadata key, run
-  `python release\tools\prepare_release.py build --plan …` only after copying the backup to the default location,
-  or compare `keytool -list -v -storetype PKCS12 -keystore <backup copy>\netvoice-metadata.p12`.
+- To check backup copies without building anything, run (in PowerShell or Command Prompt; it prompts for the
+  passwords with hidden input):
+  `python release\tools\prepare_release.py keys --keystore <backup>\netvoice-release.jks --metadata-keystore <backup>\netvoice-metadata.p12`.
+  It confirms that the copies hold the trusted APK certificate and the trusted metadata key. Alternatively,
+  `keytool -list -v -keystore <backup>\netvoice-release.jks` must show the SHA-256 fingerprint in
+  `release/trust/apk-signing-certificates.txt`.
 - To restore, copy the files back to `C:\Users\ronal\.netvoice-signing\` (or pass `--keystore` /
   `--metadata-keystore` to `prepare_release.py`).
 

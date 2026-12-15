@@ -492,6 +492,34 @@ class ApkSignatureSchemeTest(unittest.TestCase):
         self.assertIn("not verified with APK Signature Scheme v3", str(caught.exception))
 
 
+@unittest.skipUnless(shutil.which("git"), "git not available")
+class GitStateTest(unittest.TestCase):
+    """The report's "uncommitted changes" note must ignore the release files the run itself has just written."""
+
+    def test_own_outputs_are_not_source_changes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            git = ["git", "-C", tmp, "-c", "user.name=test", "-c", "user.email=test@invalid"]
+            subprocess.run(git[:3] + ["init", "-q"], check=True)
+            (root / "release").mkdir()
+            (root / "app.txt").write_text("source\n", encoding="utf-8")
+            (root / "release" / "README.md").write_text("tracked\n", encoding="utf-8")
+            subprocess.run(git + ["add", "."], check=True)
+            subprocess.run(git + ["commit", "-q", "-m", "base"], check=True)
+            outputs = [root / "release" / name for name in ("netvoice.apk", "version.json", "release-report.txt")]
+            for path in outputs:
+                path.write_bytes(b"artifact")
+            original = rl.ROOT
+            rl.ROOT = root
+            try:
+                self.assertEqual(rl.git_state(outputs)[1], [])
+                self.assertEqual(len(rl.git_state()[1]), 3)
+                (root / "app.txt").write_text("changed\n", encoding="utf-8")
+                self.assertEqual(rl.git_state(outputs)[1], ["app.txt"])
+            finally:
+                rl.ROOT = original
+
+
 @unittest.skipUnless(java_available() and build_tools_available(), "JDK or Android build-tools not available")
 class PasswordPromptTest(unittest.TestCase):
     def test_password_commands_refuse_without_an_interactive_console_and_never_wait(self):

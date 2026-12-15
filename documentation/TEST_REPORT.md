@@ -51,7 +51,32 @@ Not yet performed: production signing and artifact generation (owner passwords),
 | Unsigned release build | `.\gradlew.bat --console=plain :app:assembleRelease` with no `NETVOICE_*` variables | Still **refused** at `verifyReleaseConfiguration` ("NETVOICE_KEYSTORE_PASSWORD is not set") |
 | Keys and trust files | `sha256sum release\trust\*`; keystore timestamps | Metadata public key files unchanged since the owner's run (`42a7d8a1…`, `1428ccd8…`); committed trust files unchanged; both production keystores not modified (last written 11:24 and 11:31 local, at creation). The production keys were not opened by any of these checks |
 
-The physical-device, production-build and CI results are still pending: the corrected production build needs the owner's passwords, and the workflows run only after the owner pushes.
+The corrected production build was then run by the owner (next subsection). The physical-device and CI results are still pending; the workflows run only after the owner pushes.
+
+### Production release artifacts: independent re-verification (2026-12-15)
+
+**[owner]** The owner's second `prepare_release.py build --plan release\plans\1.4.0.json` completed: the self-test, then the regression tests, then all three targets. It reported v2+v3, production certificate, metadata signature, SHA-256 and secret-scan checks passing for each. **[agent]** The agent re-checked every artifact afterwards with public material only; no production key or password was used.
+
+| Build | Location | versionCode | APK bytes | APK SHA-256 | Metadata URL |
+|---|---|---|---|---|---|
+| 1.4.0-test.1 | `release\update-test\1.4.0-test.1\` (ignored by Git) | 9 | 2,281,946 | `7d1263900ace46bdbb520102ac22a06c9c3c01cf7d3b343d7a143d584bcce15d` | `…/releases/download/update-test/netvoice.apk` |
+| 1.4.0-test.2 | `release\update-test\1.4.0-test.2\` (ignored by Git) | 10 | 2,281,950 | `fede50445b07de9b02270848bd1e214391cddb752a6f270ce90bb332b0f0279f` | `…/releases/download/update-test/netvoice.apk` |
+| 1.4.0 (stable) | `release\` (committed) | 11 | 2,281,866 | `8547943a080b52c77b51edfb3ecd350517bd597266ac4d0d84fdf583e461e123` | `…/releases/download/v1.4.0/netvoice.apk` |
+
+| Check (each build) | Tool | Result |
+|---|---|---|
+| Checksums | `sha256sum -c SHA256SUMS.txt` | netvoice.apk, version.json, version.json.sig, RELEASE_NOTES.md: **OK** (all three) |
+| Metadata signature, independent implementation | `openssl dgst -sha256 -verify release\trust\netvoice-metadata-public-key.pem` over the raw `version.json` bytes | **Verified OK** (all three); the PEM's DER SHA-256 equals key id `d1e4547f…8b0c` named in every `.sig` |
+| Metadata fields | Python | channel, version name/code, minSdk 26, package `com.netvoice.app`, version-specific URL, size and SHA-256 match the APK, certificate `c7f55711…903c` |
+| APK signing | `apksigner verify --verbose --print-certs` (build-tools 36.0.0) | Verifies; v1 false, **v2 true, v3 true**, v4 false; 1 signer `c7f55711…903c`, RSA 3072 (all three) |
+| APK contents | `aapt2 dump badging`; `unzip -l` | Expected package/version; minSdk 26, targetSdk 37; INTERNET, REQUEST_INSTALL_PACKAGES, POST_NOTIFICATIONS; no keystore or key files inside |
+| Trust anchors compiled into the app | search of `classes*.dex` | Metadata key id and APK certificate present once in each APK; no self-test material (the only "disposable" strings are `kotlinx.coroutines` class names) |
+| Release tool, public trust only | `prepare_release.py verify release --channel stable --tag v1.4.0`; same for both test folders with `--channel test --tag update-test` | **VERIFIED** (all three); the stable folder checked as `test` channel is refused |
+| App's own verifier | scratch-only JVM test (not committed) calling `UpdateChecker.verify` with `release/trust/metadata-public-keys.txt` | **4 tests OK**: all three accepted with the expected version, URL, size, SHA-256 and certificate; stable metadata refused on the test channel |
+| Tamper rejection | copies in a scratch folder | `version_code` changed in `version.json`: OpenSSL "Verification failure", release tool "checksum mismatch for version.json"; one APK bit flipped: "checksum mismatch for netvoice.apk" |
+| Secret scan | `releaselib.scan_for_secrets` over 134 files (all tracked, the 6 new stable files, both test folders); token and password-assignment patterns | No key, keystore, password or token. Only the two known hits (the scanner's marker constant and a dummy test string) |
+
+**Report note.** The committed `release\release-report.txt` says "working tree had uncommitted changes". The only changes were the stable files the run had just written into `release\`, which Git tracks. The test reports, written to the ignored `update-test` folder one and two minutes earlier, record a clean tree at the same commit `6fbcba3`. The generated report is kept unedited. `git_state` now ignores a run's own output files, covered by a new test (39 release-tool tests OK).
 
 ## Background Listening and connection requests (2026-12-10)
 

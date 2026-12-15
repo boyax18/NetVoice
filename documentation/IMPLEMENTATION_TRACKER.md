@@ -104,7 +104,7 @@ These requirements have their own implementation and verification status. The or
 
 Automatic application updates and distribution are tracked as UPD-01 … UPD-13 in `UPDATER_TRACKER.md` with their own denominator of 13. They do not change the 32 IDs or the counts below. The 1.3.0 APK referenced by FIN-01 moved to `release/archive/1.3.0/NetVoice-1.3.0.apk` (bytes unchanged); the 1.4.0 release file is `release/netvoice.apk`.
 
-2026-12-15: the owner's first 1.4.0 production build was signed with APK Signature Scheme v2 only, because AGP 9.1.1 leaves v3 off unless it is enabled. Release signing now enables v2 and v3 explicitly, and builds without both are refused. This was verified with disposable keys; the production build is awaiting the owner's rerun. Details are in `UPDATER_TRACKER.md` (UPD-02) and `TEST_REPORT.md`.
+2026-12-15: the owner's first 1.4.0 production build was signed with APK Signature Scheme v2 only, because AGP 9.1.1 leaves v3 off unless it is enabled. Release signing now enables v2 and v3 explicitly, and builds without both are refused. This was verified with disposable keys. The owner's rerun then produced production-signed 1.4.0 (versionCode 11) and the two update-test builds, all independently re-verified; the stable artifacts are committed in `release/` and nothing is published. Details are in `UPDATER_TRACKER.md` (UPD-02, UPD-03) and `TEST_REPORT.md`.
 
 ## Progress
 

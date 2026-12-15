@@ -226,7 +226,8 @@ def build_target(target: rl.Target, trust: rl.Trust, keystore: Path, alias: str,
     if findings:
         raise rl.ReleaseError("secret material found in the artifacts: " + "; ".join(findings))
     passed.append("no signing password appears in any artifact or inside the APK")
-    commit, dirty = rl.git_state()
+    # The stable target writes into release/, which Git tracks; those just-written files are not source changes.
+    commit, dirty = rl.git_state([*(p for p in target.output.iterdir() if p.is_file()), target.output / "release-report.txt"])
     report = [
         f"NetVoice release preparation report — {title}",
         f"Prepared (UTC): {datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}",
