@@ -1,0 +1,6 @@
+# Release-metadata verification keys: <key id = lowercase hex SHA-256 of the DER SubjectPublicKeyInfo>
+# <base64 SubjectPublicKeyInfo>. EC P-256 public keys only (never private keys). Compiled into the app as
+# BuildConfig.UPDATE_METADATA_KEYS. Add a second line before rotating to a new metadata key.
+#
+# netvoice-metadata (ECDSA P-256), keystore netvoice-metadata.p12.
+d1e4547f39862eef085a81d56639281cf7eff3c9d8594ba6a0cbeb9a35aa8b0c MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEMkiGd5uk4kwSYk7gGpG03k6dwM9/H+GZgOd/NcOzTYit1U3wkoUKcEko0kp2UDCXL6QOOTPtyuKY/FW3DtMzZQ==
