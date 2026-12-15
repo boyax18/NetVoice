@@ -224,8 +224,15 @@ class SecureChannel(trusted: List<X509Certificate>, private val withdrawn: Set<S
             "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
         )
 
-        /** A server that answers a ClientHello with something other than TLS (BoringSSL and JDK wording). */
-        private val NOT_TLS = listOf("WRONG_VERSION_NUMBER", "Unsupported or unrecognized SSL message", "plaintext connection")
+        /**
+         * A server that answers a ClientHello with something other than TLS: BoringSSL through Conscrypt's file-descriptor
+         * socket (WRONG_VERSION_NUMBER), Conscrypt's engine socket, the default on recent Android (seen on API 37
+         * against server 1.3.0: "Unable to parse TLS packet header"), and the JDK (JVM tests).
+         */
+        private val NOT_TLS = listOf(
+            "WRONG_VERSION_NUMBER", "Unable to parse TLS packet header",
+            "Unsupported or unrecognized SSL message", "plaintext connection",
+        )
         private val NETWORK = listOf(
             "I/O error during system call", "Connection reset", "Broken pipe", "Connection closed by peer",
             "Remote host terminated the handshake", "peer shut down incorrectly", "ECONNRESET", "EPIPE",

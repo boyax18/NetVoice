@@ -240,6 +240,9 @@ class SecureChannelTest {
         val notTls = SSLException("Read error: ssl=0x7b: Failure in SSL library, usually a protocol error\n" +
             "error:100000f7:SSL routines:OPENSSL_internal:WRONG_VERSION_NUMBER (external/boringssl/src/ssl/tls_record.cc:242)")
         assertEquals(SecureFailure.INCOMPATIBLE, (SecureChannel.classify(notTls, null) as SecureChannelException).failure)
+        // Conscrypt's engine socket (default on recent Android): observed on the API 37 emulator against server 1.3.0.
+        val engineNotTls = SSLException("Unable to parse TLS packet header")
+        assertEquals(SecureFailure.INCOMPATIBLE, (SecureChannel.classify(engineNotTls, null) as SecureChannelException).failure)
         val reset = SSLHandshakeException("Read error: ssl=0x7b: I/O error during system call, Connection reset by peer")
         assertTrue(SecureChannel.classify(reset, null) is HandshakeInterruptedException)
         val alert = SSLHandshakeException("Handshake failed: error:10000410:SSL routines:OPENSSL_internal:SSLV3_ALERT_HANDSHAKE_FAILURE")
