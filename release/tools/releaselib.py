@@ -175,9 +175,11 @@ def load_trust(trust_dir: Path = TRUST_DIR) -> Trust:
 
 # ------------------------------------------------------------------------------------ communication trust anchor
 COMM_CA_NAME = "netvoice-comm-ca.pem"
+COMM_DENIED_NAME = "netvoice-comm-denied-keys.txt"
 RELEASE_BUILD_CONFIG = ANDROID_DIR / "app" / "build" / "generated" / "source" / "buildConfig" / "release" / "com" / \
     "netvoice" / "app" / "BuildConfig.java"
 _PEM_CERTIFICATE = re.compile(rb"-----BEGIN CERTIFICATE-----(.+?)-----END CERTIFICATE-----", re.S)
+_SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 
 
 def comm_ca_certificates(path: Path = TRUST_DIR / COMM_CA_NAME) -> list[bytes]:
@@ -199,14 +201,42 @@ def comm_ca_field(certificates: list[bytes]) -> str:
     return ";".join(base64.b64encode(der).decode("ascii") for der in certificates)
 
 
-def compiled_comm_ca(build_config: Path = RELEASE_BUILD_CONFIG) -> str:
-    """The Communication CA field compiled into the last release build."""
+def comm_denied_keys(path: Path = TRUST_DIR / COMM_DENIED_NAME) -> list[str]:
+    """Withdrawn communication public keys (lowercase hex SHA-256 of the DER SubjectPublicKeyInfo, as printed by
+    server/certificates.py inspect) in file order without repeats. An absent file withdraws nothing. The rules match
+    the Gradle build, which refuses any malformed line."""
+    if not path.is_file():
+        return []
+    keys: list[str] = []
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        value = line.split("#", 1)[0].strip()
+        if not value:
+            continue
+        if not _SHA256_HEX.fullmatch(value):
+            raise ReleaseError(f"{path.name} line {number} is not a lowercase 64-digit hexadecimal SHA-256 value")
+        if value not in keys:
+            keys.append(value)
+    return keys
+
+
+def compiled_field(name: str, build_config: Path = RELEASE_BUILD_CONFIG) -> str:
+    """A String field compiled into the last release build's BuildConfig."""
     if not build_config.is_file():
         raise ReleaseError("the release build left no generated BuildConfig.java to check")
-    match = re.search(r'COMM_CA_CERTIFICATES\s*=\s*"([^"]*)"', build_config.read_text(encoding="utf-8"))
+    match = re.search(name + r'\s*=\s*"([^"]*)"', build_config.read_text(encoding="utf-8"))
     if match is None:
-        raise ReleaseError("the release BuildConfig has no COMM_CA_CERTIFICATES field")
+        raise ReleaseError(f"the release BuildConfig has no {name} field")
     return match.group(1)
+
+
+def compiled_comm_ca(build_config: Path = RELEASE_BUILD_CONFIG) -> str:
+    """The Communication CA field compiled into the last release build."""
+    return compiled_field("COMM_CA_CERTIFICATES", build_config)
+
+
+def compiled_comm_denied(build_config: Path = RELEASE_BUILD_CONFIG) -> list[str]:
+    """The withdrawn communication keys compiled into the last release build."""
+    return [key for key in compiled_field("COMM_DENIED_KEYS", build_config).split(";") if key]
 
 
 def write_metadata_trust(spki_b64: str, trust_dir: Path = TRUST_DIR) -> str:

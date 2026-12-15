@@ -67,7 +67,7 @@ class NetVoiceClient private constructor(private val context: Context) {
     private val pttForeground = PttForeground()
 
     // Trusts only the NetVoice Communication CA compiled into this build (protocol/README.md §2.1).
-    private val secureChannel by lazy { SecureChannel(CommunicationTrust.compiled) }
+    private val secureChannel by lazy { SecureChannel(CommunicationTrust.compiled, CommunicationTrust.withdrawn) }
 
     // Controller thread only
     private var state = initial
@@ -852,9 +852,10 @@ class NetVoiceClient private constructor(private val context: Context) {
         val why = when (problem) {
             IdentityProblem.NO_TRUST_ANCHOR -> "this NetVoice build has no trusted server certificate authority"
             IdentityProblem.WRONG_ADDRESS -> "its certificate is not issued for the address $host"
-            IdentityProblem.EXPIRED -> "its certificate has expired"
+            IdentityProblem.EXPIRED -> "its certificate has expired, or this phone's date and time are wrong"
             IdentityProblem.NOT_YET_VALID -> "its certificate is not valid yet (check this phone's date and time)"
             IdentityProblem.NOT_A_SERVER_CERTIFICATE -> "its certificate is not a NetVoice server certificate"
+            IdentityProblem.WITHDRAWN -> "its key has been withdrawn by the NetVoice administrator"
             IdentityProblem.UNTRUSTED, null -> "it is not a trusted NetVoice server"
         }
         return "Server identity verification failed: $why. Your username was not sent. " +

@@ -11,7 +11,8 @@ variables, and never printed. The Communication CA is separate from the APK and 
   issue-local     Create a server key and certificate together (rehearsal servers; copy the key securely).
   dev             Disposable development CA and server certificate for local tests (no password, never for
                   production; the app trusts it only in debug builds configured with netvoice.devCommCa).
-  inspect         Print a certificate's addresses, validity and fingerprint.
+  inspect         Print a certificate's addresses, validity, fingerprint and public-key SHA-256 (the value
+                  that withdraws the key in release/trust/netvoice-comm-denied-keys.txt).
 
 Examples:
   .venv\\Scripts\\python server\\certificates.py create-ca
@@ -165,6 +166,7 @@ def inspect(args: argparse.Namespace) -> None:
     print(f"valid:   {cert.not_valid_before_utc:%Y-%m-%d %H:%M} to {cert.not_valid_after_utc:%Y-%m-%d %H:%M} UTC")
     print(f"IPs:     {', '.join(ips) or '(none)'}")
     print(f"SHA-256: {pki.fingerprint(cert)}")
+    print(f"key:     {pki.public_key_sha256(cert)} (public-key SHA-256, for netvoice-comm-denied-keys.txt)")
 
 
 def main(argv: list[str] | None = None) -> int:

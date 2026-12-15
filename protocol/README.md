@@ -24,7 +24,7 @@ There is no plaintext mode and no fallback. A client that cannot complete the TL
 
 1. Open a TCP connection to `server:6000` bound to the selected Wi-Fi network.
 2. Run a TLS handshake with versions 1.3 and 1.2 only. TLS 1.2 is limited to `ECDHE-ECDSA-AES128-GCM-SHA256`, `ECDHE-ECDSA-AES256-GCM-SHA384` and `ECDHE-ECDSA-CHACHA20-POLY1305` (and their ECDHE-RSA forms). No SNI is sent (the server is addressed by IP).
-3. Verify the server's certificate chain against **only** the NetVoice Communication CA certificate compiled into the app (no system or user CAs), and require: current validity, the `serverAuth` extended key usage, and an iPAddress subjectAltName equal to the IPv4 address the user entered.
+3. Verify the server's certificate chain against **only** the NetVoice Communication CA certificate compiled into the app (no system or user CAs), and require: current validity, the `serverAuth` extended key usage, and an iPAddress subjectAltName equal to the IPv4 address the user entered. A public key on the withdrawn-key list compiled into the app (`release/trust/netvoice-comm-denied-keys.txt`: lowercase hex SHA-256 of the DER SubjectPublicKeyInfo, printed by `server/certificates.py inspect`) is refused as a server key, and a listed CA is not trusted at all.
 4. Only after the handshake and every check succeed may the client send `hello` or anything else. A failure closes the connection and is reported as *Server identity verification failed* (certificate) or *Encryption establishment failed* (handshake), without automatic plaintext or insecure retries.
 
 ### 2.2 Server
@@ -269,7 +269,7 @@ Private-call invitations (`call`, `invite`, `call_accept`, `invite_closed`, `lea
 
 ## 8. Test vectors
 
-`test_vectors.json` uses a **public test key** (`000102…1f`), IV `a0a1…ab` and key id `0x01020304`; real keys are random. It contains TCP frames, nonce derivations, four valid sealed datagrams, five unauthentic datagrams that must fail authentication, and eight datagrams with an invalid layout (including a protocol-1 REGISTER, rejected as `bad_version`). Examples (hex):
+`test_vectors.json` uses a **public test key** (`000102…1f`), IV `a0a1…ab` and key id `0x01020304`; real keys are random. It contains TCP frames, nonce derivations, four valid sealed datagrams, five unauthentic datagrams that must fail authentication, and eight datagrams with an invalid layout (including a protocol-1 REGISTER, rejected as `bad_version`). `withdrawn_key` holds a public test certificate (its private key was discarded) with its public-key SHA-256, which the server tool and the app must compute identically. Examples (hex):
 
 | Vector | Bytes |
 |---|---|

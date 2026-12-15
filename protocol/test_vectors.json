@@ -1,5 +1,5 @@
 {
-  "description": "NetVoice protocol 2 test vectors; see protocol/README.md. The AEAD key is a public test value.",
+  "description": "NetVoice protocol 2 test vectors; see protocol/README.md. The AEAD key is a public test value; the certificate's private key was discarded.",
   "tcp_frames": [
     {
       "name": "ping",
@@ -160,5 +160,11 @@
     "audio": 686,
     "header": 16,
     "tag": 16
+  },
+  "withdrawn_key": {
+    "comment": "public_key_sha256 = lowercase hex SHA-256 of the certificate's DER SubjectPublicKeyInfo, the value of release/trust/netvoice-comm-denied-keys.txt; it differs from the certificate fingerprint",
+    "certificate_pem": "-----BEGIN CERTIFICATE-----\nMIIBbDCCARKgAwIBAgIURvklM5Rc+XZBdjSdo1kUa4AqfkAwCgYIKoZIzj0EAwIw\nNjE0MDIGA1UEAwwrTmV0Vm9pY2Ugd2l0aGRyYXduLWtleSB0ZXN0IHZlY3RvciAo\ncHVibGljKTAeFw0yNjEyMTUwMDAwMDBaFw0yNjEyMTYwMDAwMDBaMDYxNDAyBgNV\nBAMMK05ldFZvaWNlIHdpdGhkcmF3bi1rZXkgdGVzdCB2ZWN0b3IgKHB1YmxpYykw\nWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATuxPs9ohu2w1DU6UA+LwgByj/nyYLa\ntJXQ9uAnGeDvIQj/qjaJgIrmTFjJgPQAioKvkG7Wp5O72m7pQRhgB7wPMAoGCCqG\nSM49BAMCA0gAMEUCIDnSdK0XzdbgK7hQv0zereuc5/oteLwu+KksZPkNcXgSAiEA\nvdtbPfoWjP1mQ2Tw1K5l/eaaFdcYnLAlS6VfDpIc29I=\n-----END CERTIFICATE-----\n",
+    "public_key_sha256": "1bc302cdb2431129c48b7e2855a23b537a4460e68e64ee208e7bfb8caa99642f",
+    "certificate_sha256": "3374ab0e7e1ba51c91525a961648f0efab0cf17ce58e9c027a1b63af5e60dccd"
   }
 }

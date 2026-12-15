@@ -222,6 +222,38 @@ class CommunicationCaTest(unittest.TestCase):
             rl.compiled_comm_ca(self.dir / "absent.java")
 
 
+class CommunicationDeniedKeysTest(unittest.TestCase):
+    """Withdrawn communication keys (NetVoice 1.5.0): the same parsing rules as the Gradle build."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="netvoice-comm-denied-test-"))
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+
+    def test_absent_file_withdraws_nothing_and_comments_and_repeats_are_ignored(self):
+        self.assertEqual([], rl.comm_denied_keys(self.dir / "absent.txt"))
+        a, b = "ab" * 32, "0123456789abcdef" * 4
+        path = self.dir / rl.COMM_DENIED_NAME
+        path.write_text(f"# withdrawn 2027-01-02, old school server key\n{a}  # server 192.168.3.32\n\n{b}\n{a}\n",
+                        encoding="utf-8")
+        self.assertEqual([a, b], rl.comm_denied_keys(path))
+        build_config = self.dir / "BuildConfig.java"
+        build_config.write_text(f'public final class BuildConfig {{\n  public static final String COMM_DENIED_KEYS = "{a};{b}";\n}}\n')
+        self.assertEqual([a, b], rl.compiled_comm_denied(build_config))
+        build_config.write_text('public final class BuildConfig {\n  public static final String COMM_DENIED_KEYS = "";\n}\n')
+        self.assertEqual([], rl.compiled_comm_denied(build_config))
+
+    def test_malformed_values_are_refused(self):
+        path = self.dir / rl.COMM_DENIED_NAME
+        for bad in ("AB" * 32, "ab" * 31, "ab" * 33, "sha256/" + "a" * 43 + "=", "zz" * 32):
+            path.write_text(f"{'ab' * 32}\n{bad}\n", encoding="utf-8")
+            with self.assertRaisesRegex(rl.ReleaseError, "line 2"):
+                rl.comm_denied_keys(path)
+        build_config = self.dir / "BuildConfig.java"
+        build_config.write_text("public final class BuildConfig {}")
+        with self.assertRaisesRegex(rl.ReleaseError, "COMM_DENIED_KEYS"):
+            rl.compiled_comm_denied(build_config)
+
+
 class SecretScanTest(unittest.TestCase):
     def test_passwords_private_keys_and_keystores_are_found(self):
         with tempfile.TemporaryDirectory() as tmp:

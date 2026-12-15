@@ -9,6 +9,7 @@ is what the app checks. Nothing here touches the APK or metadata signing keys.
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import ipaddress
 import os
 from pathlib import Path
@@ -160,3 +161,10 @@ def load_ca(path: Path, password: bytes) -> tuple[ec.EllipticCurvePrivateKey, x5
 
 def fingerprint(cert: x509.Certificate) -> str:
     return cert.fingerprint(hashes.SHA256()).hex()
+
+
+def public_key_sha256(cert: x509.Certificate) -> str:
+    """Lowercase hex SHA-256 of the DER SubjectPublicKeyInfo: the value that withdraws this key in
+    release/trust/netvoice-comm-denied-keys.txt. It names the key, so it covers every certificate issued for it."""
+    spki = cert.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    return hashlib.sha256(spki).hexdigest()

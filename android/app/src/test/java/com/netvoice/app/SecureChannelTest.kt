@@ -251,6 +251,43 @@ class SecureChannelTest {
         assertEquals(IdentityProblem.EXPIRED, identity.identity)
     }
 
+    @Test(timeout = 30000)
+    fun aWithdrawnServerKeyIsRefusedForEveryCertificateIssuedForIt() {
+        val withdrawn = setOf(CommunicationTrust.publicKeySha256(certificates.getValue("valid")))
+        for (name in listOf("valid", "wrong-address")) { // two certificates for the same key
+            val (port, server) = tlsServer(listOf(certificates.getValue(name), ca))
+            val error = expectFailure(port, SecureFailure.IDENTITY, SecureChannel(listOf(ca), withdrawn))
+            assertEquals(name, IdentityProblem.WITHDRAWN, error.identity)
+            val side = server.get(10, TimeUnit.SECONDS)
+            assertTrue("$name: the client must abort inside the handshake", !side.handshake && side.firstFrame == null)
+        }
+    }
+
+    @Test(timeout = 30000)
+    fun aWithdrawnCaIsNoLongerTrusted() {
+        // Two CAs during a rotation; the second one's key is withdrawn.
+        val channel = SecureChannel(listOf(ca, otherCa), setOf(CommunicationTrust.publicKeySha256(otherCa)))
+        val (impostorPort, _) = tlsServer(listOf(certificates.getValue("impersonator"), otherCa))
+        assertEquals(IdentityProblem.UNTRUSTED, expectFailure(impostorPort, SecureFailure.IDENTITY, channel).identity)
+        val (port, _) = tlsServer(listOf(certificates.getValue("valid"), ca))
+        connect(port, channel).use { tls -> assertTrue(tls.session.protocol in SecureChannel.PROTOCOLS) }
+        // Withdrawing the only CA leaves nothing to trust.
+        val (lastPort, _) = tlsServer(listOf(certificates.getValue("valid"), ca))
+        val error = expectFailure(lastPort, SecureFailure.IDENTITY, SecureChannel(listOf(ca), setOf(CommunicationTrust.publicKeySha256(ca))))
+        assertEquals(IdentityProblem.NO_TRUST_ANCHOR, error.identity)
+    }
+
+    @Test
+    fun withdrawnKeysAreNamedByPublicKeyAndParsedStrictly() {
+        val valid = CommunicationTrust.publicKeySha256(certificates.getValue("valid"))
+        assertEquals(valid, CommunicationTrust.publicKeySha256(certificates.getValue("wrong-address")))
+        assertTrue(valid != CommunicationTrust.publicKeySha256(ca))
+        assertTrue(Regex("[0-9a-f]{64}").matches(valid))
+        val other = CommunicationTrust.publicKeySha256(otherCa)
+        assertEquals(setOf(valid, other), CommunicationTrust.parseWithdrawn(" $valid ;${other.uppercase()};;not-a-hash;${valid.dropLast(1)}"))
+        assertEquals(emptySet<String>(), CommunicationTrust.parseWithdrawn(""))
+    }
+
     @Test
     fun compiledTrustKeepsOnlyCaCertificates() {
         val field = listOf(ca, certificates.getValue("valid")).joinToString(";") { Base64.getEncoder().encodeToString(it.encoded) }

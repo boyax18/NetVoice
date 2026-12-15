@@ -1,5 +1,6 @@
 package com.netvoice.app
 
+import com.netvoice.app.net.CommunicationTrust
 import com.netvoice.app.protocol.Framing
 import com.netvoice.app.protocol.KeyMaterial
 import com.netvoice.app.protocol.PacketCodec
@@ -21,6 +22,9 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.math.BigInteger
+import java.security.MessageDigest
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
 
 /** Checks the Kotlin codec and voice crypto against the shared protocol-2 vectors in protocol/test_vectors.json. */
 class ProtocolTest {
@@ -195,5 +199,17 @@ class ProtocolTest {
         for (bad in listOf("", "192.168.1", "192.168.1.256", "1.2.3.4.5", "01.2.3.4", "a.b.c.d", "host.local")) {
             assertNull(bad, Validation.ipv4(bad))
         }
+    }
+
+    @Test
+    fun withdrawnKeyValueMatchesTheServerTool() {
+        // server/certificates.py inspect prints this value for the owner's denylist (test_certificates.py checks the
+        // same vector); a mismatch would leave a withdrawn key trusted.
+        val vector = vectors.getJSONObject("withdrawn_key")
+        val certificate = CertificateFactory.getInstance("X.509")
+            .generateCertificate(vector.getString("certificate_pem").byteInputStream()) as X509Certificate
+        assertEquals(vector.getString("public_key_sha256"), CommunicationTrust.publicKeySha256(certificate))
+        assertEquals(vector.getString("certificate_sha256"),
+            MessageDigest.getInstance("SHA-256").digest(certificate.encoded).hex())
     }
 }

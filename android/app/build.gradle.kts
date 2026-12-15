@@ -103,6 +103,23 @@ val debugCommCa = devCommCaPath?.let { path ->
         require(it.problems.isEmpty()) { it.problems.joinToString("; ") }
     }
 } ?: releaseCommCa
+// Withdrawn communication keys (SECURITY_ARCHITECTURE.md §8): optional release/trust/netvoice-comm-denied-keys.txt,
+// one lowercase hex SHA-256 of a DER SubjectPublicKeyInfo per line ('#' starts a comment), as printed by
+// server/certificates.py inspect. The app refuses a server whose key is listed and drops a listed CA from its trust
+// anchors. A malformed line stops every build, because a mistyped value would silently leave a key trusted.
+val commDeniedFile = trustDir.resolve("netvoice-comm-denied-keys.txt")
+val commDeniedKeys: List<String> = if (!commDeniedFile.isFile) emptyList() else {
+    val hex = Regex("[0-9a-f]{64}")
+    commDeniedFile.readLines().mapIndexedNotNull { index, line ->
+        val value = line.substringBefore('#').trim()
+        when {
+            value.isEmpty() -> null
+            hex.matches(value) -> value
+            else -> throw GradleException("${commDeniedFile.name} line ${index + 1} is not a lowercase 64-digit " +
+                "hexadecimal SHA-256 value (server/certificates.py inspect prints it)")
+        }
+    }.distinct()
+}
 val commCaProblems = releaseCommCa.problems +
     releaseCommCa.subjects.filter { "DEVELOPMENT" in it.uppercase() }.map { "the release Communication CA '$it' is a development CA" } +
     listOfNotNull(devCommCaPath?.let { "netvoice.devCommCa is for debug builds only; remove it for a release build" })
@@ -161,9 +178,11 @@ android {
     buildTypes {
         getByName("debug") {
             buildConfigField("String", "COMM_CA_CERTIFICATES", "\"${debugCommCa.field}\"")
+            buildConfigField("String", "COMM_DENIED_KEYS", "\"${commDeniedKeys.joinToString(";")}\"")
         }
         getByName("release") {
             buildConfigField("String", "COMM_CA_CERTIFICATES", "\"${releaseCommCa.field}\"")
+            buildConfigField("String", "COMM_DENIED_KEYS", "\"${commDeniedKeys.joinToString(";")}\"")
             // Official builds are signed only with the production key (see documentation/RELEASE.md). Without the
             // signing environment the release build stops in verifyReleaseConfiguration instead of falling back.
             signingConfig = if (releaseSigningProblems.isEmpty()) signingConfigs.getByName("release") else null

@@ -13,6 +13,7 @@ import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.security.GeneralSecurityException
 import java.security.KeyStore
+import java.security.MessageDigest
 import java.security.cert.CertificateException
 import java.security.cert.CertificateExpiredException
 import java.security.cert.CertificateFactory
@@ -38,7 +39,11 @@ enum class SecureFailure {
 }
 
 /** The specific reason for an [SecureFailure.IDENTITY] failure, used for the error text. */
-enum class IdentityProblem { NO_TRUST_ANCHOR, UNTRUSTED, WRONG_ADDRESS, EXPIRED, NOT_YET_VALID, NOT_A_SERVER_CERTIFICATE }
+enum class IdentityProblem {
+    NO_TRUST_ANCHOR, UNTRUSTED, WRONG_ADDRESS, EXPIRED, NOT_YET_VALID, NOT_A_SERVER_CERTIFICATE,
+    /** The server's public key is on the withdrawn-key list compiled into this build (for example after a compromise). */
+    WITHDRAWN,
+}
 
 class SecureChannelException(
     val failure: SecureFailure,
@@ -70,6 +75,21 @@ object CommunicationTrust {
     }
 
     val compiled: List<X509Certificate> by lazy { parse(BuildConfig.COMM_CA_CERTIFICATES) }
+
+    /**
+     * Parses the withdrawn-key list `hex;hex;…` (release/trust/netvoice-comm-denied-keys.txt, validated by the
+     * build): each value is the lowercase hex SHA-256 of a DER SubjectPublicKeyInfo. Never throws.
+     */
+    fun parseWithdrawn(field: String): Set<String> =
+        field.split(';').map { it.trim().lowercase() }.filter { WITHDRAWN_KEY.matches(it) }.toSet()
+
+    val withdrawn: Set<String> by lazy { parseWithdrawn(BuildConfig.COMM_DENIED_KEYS) }
+
+    /** The value a withdrawn-key list holds for [certificate]: SHA-256 of its DER SubjectPublicKeyInfo, lowercase hex. */
+    fun publicKeySha256(certificate: X509Certificate): String =
+        MessageDigest.getInstance("SHA-256").digest(certificate.publicKey.encoded).joinToString("") { "%02x".format(it) }
+
+    private val WITHDRAWN_KEY = Regex("[0-9a-f]{64}")
 }
 
 /**
@@ -77,10 +97,13 @@ object CommunicationTrust {
  * TLS 1.3, or TLS 1.2 with ECDHE and AEAD cipher suites only; trust only in the NetVoice Communication CA
  * certificates given here (no system or user CAs); and a server certificate that is valid now, carries the
  * serverAuth extended key usage, is not a CA, and names the exact IPv4 address entered as an iPAddress
- * subjectAltName. Every connection gets a fresh SSLContext, so each one runs a full handshake and certificate
+ * subjectAltName. Public keys on the [withdrawn] list are refused, both as a server key and as a CA (which is then
+ * not trusted at all). Every connection gets a fresh SSLContext, so each one runs a full handshake and certificate
  * check. There is no plaintext or unverified fallback: any failure is an exception and the socket is closed.
  */
-class SecureChannel(private val anchors: List<X509Certificate>) {
+class SecureChannel(trusted: List<X509Certificate>, private val withdrawn: Set<String> = emptySet()) {
+    private val anchors = trusted.filter { CommunicationTrust.publicKeySha256(it) !in withdrawn }
+
     private val platform: X509TrustManager? by lazy {
         if (anchors.isEmpty()) return@lazy null
         val store = KeyStore.getInstance(KeyStore.getDefaultType()).apply { load(null, null) }
@@ -102,7 +125,7 @@ class SecureChannel(private val anchors: List<X509Certificate>) {
             throw SecureChannelException(SecureFailure.IDENTITY, IdentityProblem.NO_TRUST_ANCHOR,
                 "no NetVoice Communication CA is configured in this build")
         }
-        val trust = ServerTrust(base, host)
+        val trust = ServerTrust(base, host, withdrawn)
         val ssl = try {
             val context = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
             (context.socketFactory.createSocket(socket, host.hostAddress, port, true) as SSLSocket).apply {
@@ -127,7 +150,7 @@ class SecureChannel(private val anchors: List<X509Certificate>) {
             // Checked again on the session itself, whatever path the platform took during the handshake.
             val leaf = session.peerCertificates.firstOrNull() as? X509Certificate
                 ?: throw SecureChannelException(SecureFailure.IDENTITY, IdentityProblem.UNTRUSTED, "no server certificate")
-            ServerIdentity.problem(leaf, host)?.let { throw SecureChannelException(SecureFailure.IDENTITY, it, it.name) }
+            ServerIdentity.problem(leaf, host, withdrawn)?.let { throw SecureChannelException(SecureFailure.IDENTITY, it, it.name) }
             ssl.soTimeout = 0
             return ssl
         } catch (e: IOException) {
@@ -141,7 +164,11 @@ class SecureChannel(private val anchors: List<X509Certificate>) {
      * never relaxes validation: it always runs the platform check and adds stricter ones around it.
      */
     @SuppressLint("CustomX509TrustManager")
-    private class ServerTrust(private val base: X509TrustManager, private val host: Inet4Address) : X509ExtendedTrustManager() {
+    private class ServerTrust(
+        private val base: X509TrustManager,
+        private val host: Inet4Address,
+        private val withdrawn: Set<String>,
+    ) : X509ExtendedTrustManager() {
         @Volatile var problem: IdentityProblem? = null
 
         override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) = check(chain, authType)
@@ -173,7 +200,7 @@ class SecureChannel(private val anchors: List<X509Certificate>) {
             } catch (e: CertificateException) {
                 reject(IdentityProblem.UNTRUSTED, e)
             }
-            ServerIdentity.problem(leaf, host)?.let { reject(it) }
+            ServerIdentity.problem(leaf, host, withdrawn)?.let { reject(it) }
         }
 
         private fun reject(reason: IdentityProblem, cause: Throwable? = null): Nothing {
@@ -229,7 +256,8 @@ internal object ServerIdentity {
     private const val SERVER_AUTH = "1.3.6.1.5.5.7.3.1"
     private const val IP_ADDRESS_NAME = 7
 
-    fun problem(leaf: X509Certificate, host: Inet4Address): IdentityProblem? {
+    fun problem(leaf: X509Certificate, host: Inet4Address, withdrawn: Set<String> = emptySet()): IdentityProblem? {
+        if (CommunicationTrust.publicKeySha256(leaf) in withdrawn) return IdentityProblem.WITHDRAWN
         if (leaf.basicConstraints >= 0) return IdentityProblem.NOT_A_SERVER_CERTIFICATE
         val usages = try {
             leaf.extendedKeyUsage

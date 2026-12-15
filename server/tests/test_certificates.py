@@ -93,6 +93,28 @@ class CertificateToolTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("192.0.2.10", out)
         self.assertIn(info.sha256, out)
+        self.assertIn(pki.public_key_sha256(leaf), out)
+
+    def test_public_key_sha256_matches_the_shared_vector_and_names_the_key(self) -> None:
+        # The value the owner prints here must equal what the app computes (ProtocolTest, same vector).
+        vector = support.VECTORS["withdrawn_key"]
+        cert = x509.load_pem_x509_certificate(vector["certificate_pem"].encode("ascii"))
+        self.assertEqual(pki.public_key_sha256(cert), vector["public_key_sha256"])
+        self.assertEqual(pki.fingerprint(cert), vector["certificate_sha256"])
+        self.assertNotEqual(vector["public_key_sha256"], vector["certificate_sha256"])
+        # Two certificates for one key share the value, so withdrawing a key withdraws both.
+        self.create_ca()
+        key, csr = self.dir / "server.key", self.dir / "server.csr"
+        code, _, err = run("server-request", "--ip", "192.0.2.10", "--key", str(key), "--csr", str(csr))
+        self.assertEqual(code, 0, err)
+        values = set()
+        for name, ip in (("a.pem", "192.0.2.10"), ("b.pem", "192.0.2.10")):
+            with patch.object(certificates, "ask_password", return_value=PASSWORD):
+                code, _, err = run("issue", "--csr", str(csr), "--ip", ip, "--store", str(self.store),
+                                   "--out", str(self.dir / name))
+            self.assertEqual(code, 0, err)
+            values.add(pki.public_key_sha256(x509.load_pem_x509_certificate((self.dir / name).read_bytes())))
+        self.assertEqual(len(values), 1)
 
     def test_issue_refuses_mismatched_addresses_long_validity_and_wrong_password(self) -> None:
         self.create_ca()

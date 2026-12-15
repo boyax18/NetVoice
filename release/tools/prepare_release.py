@@ -97,6 +97,8 @@ def tools_check(plan: list[rl.Target]) -> list[str]:
                      ", ".join(rl.hashlib.sha256(der).hexdigest() for der in cas))
     except rl.ReleaseError as error:
         notes.append(f"Communication CA: not available ({error}); release builds are refused until it exists")
+    withdrawn = rl.comm_denied_keys()
+    notes.append(f"Withdrawn communication keys (compiled into the app): {', '.join(withdrawn) or 'none'}")
     notes.append("Trusted metadata key(s): " + (", ".join(sorted(trust.metadata_keys)) or
                                                  "none yet (created from netvoice-metadata.p12 during build)"))
     return notes
@@ -175,6 +177,8 @@ def signing_self_test() -> list[str]:
                 raise rl.ReleaseError("the self-test release APK is not signed by exactly the disposable key")
             if rl.compiled_comm_ca() != rl.comm_ca_field(rl.comm_ca_certificates(comm_ca)):
                 raise rl.ReleaseError("the self-test release build does not trust exactly the given Communication CA")
+            if rl.compiled_comm_denied() != rl.comm_denied_keys():
+                raise rl.ReleaseError("the self-test release build does not withdraw exactly the keys in release/trust")
         finally:
             built.unlink(missing_ok=True)  # never leave a disposable-signed APK where release builds are collected
     line = ("Release signing self-test: disposable-key build verified with APK Signature Scheme v2 and v3 "
@@ -232,6 +236,9 @@ def build_target(target: rl.Target, trust: rl.Trust, keystore: Path, alias: str,
     production_ca = rl.comm_ca_certificates()
     if rl.compiled_comm_ca() != rl.comm_ca_field(production_ca):
         raise rl.ReleaseError("the built APK does not trust exactly the Communication CA in release/trust")
+    withdrawn = rl.comm_denied_keys()
+    if rl.compiled_comm_denied() != withdrawn:
+        raise rl.ReleaseError(f"the built APK does not withdraw exactly the keys in release/trust/{rl.COMM_DENIED_NAME}")
 
     target.output.mkdir(parents=True, exist_ok=True)
     for name in (rl.APK_NAME, rl.METADATA_NAME, rl.SIGNATURE_NAME, rl.SUMS_NAME, rl.NOTES_NAME, rl.REPORT_NAME):
@@ -254,6 +261,7 @@ def build_target(target: rl.Target, trust: rl.Trust, keystore: Path, alias: str,
     passed = rl.verify_release_dir(target.output, target.channel, target.tag, trust)
     passed.append("the APK trusts exactly the Communication CA in release/trust/netvoice-comm-ca.pem (SHA-256 " +
                   ", ".join(rl.hashlib.sha256(der).hexdigest() for der in production_ca) + ")")
+    passed.append(f"the APK withdraws exactly the {len(withdrawn)} key(s) listed in release/trust/{rl.COMM_DENIED_NAME}")
     findings = rl.scan_for_secrets([p for p in target.output.iterdir() if p.is_file()], list(secrets.values()))
     if findings:
         raise rl.ReleaseError("secret material found in the artifacts: " + "; ".join(findings))
