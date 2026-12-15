@@ -19,6 +19,58 @@ deploys the website when the owner starts it. `release-validation.yml` checks pu
 The private keys and their passwords never enter the repository, a release, a log or a command line. Only public
 material is committed, in `release/trust/`.
 
+## NetVoice 1.5.0 (encrypted communication)
+
+NetVoice 1.5.0 works only with NetVoice server 1.5.0, and 1.4.0 cannot use the 1.5.0 server
+(`DEPLOYMENT.md`, section 5). **Do not publish 1.5.0, push its tag or upload its assets until the school server
+runs 1.5.0 and has passed its post-deployment checks** in a maintenance window approved by the school
+administrator. Publishing first would cut off every phone that installs the update, and Android cannot go back.
+
+Use the project's virtual environment for every command: the release tool runs the server tests, which need the
+pinned `cryptography` package (`.venv\Scripts\python -m pip install --require-hashes -r server\requirements.txt`).
+Use PowerShell or Command Prompt (password prompts need a real console).
+
+1. **Create the Communication CA (once).** It is separate from the APK and metadata signing keys.
+
+   ```powershell
+   .venv\Scripts\python server\certificates.py create-ca
+   ```
+
+   Type a new password when asked (hidden input). The key goes to `C:\Users\ronal\.netvoice-signing\netvoice-comm-ca.p12`;
+   back it up offline with the other keys. Commit only the public certificate `release/trust/netvoice-comm-ca.pem`.
+   A release build is refused while this file is missing, holds a private key, or holds a development CA.
+2. **Build the candidate** (nothing is published; the output folder is ignored by Git):
+
+   ```powershell
+   .venv\Scripts\python release\tools\prepare_release.py check --plan release\plans\1.5.0.json
+   .venv\Scripts\python release\tools\prepare_release.py build --plan release\plans\1.5.0.json
+   .venv\Scripts\python release\tools\prepare_release.py verify release\candidate\1.5.0 --channel stable --tag v1.5.0
+   ```
+
+   Besides the checks in section 1, `build` confirms that the APK trusts exactly `netvoice-comm-ca.pem` and
+   withdraws exactly the keys in `release/trust/netvoice-comm-denied-keys.txt` (none unless a key was compromised).
+3. **Rehearse and test** with the candidate: `adb -s <serial> install -r release\candidate\1.5.0\netvoice.apk`
+   updates a 1.4.0 test phone in place. It can connect only to a 1.5.0 server whose certificate comes from this CA.
+4. **Deploy the server** in the approved window and verify it (`DEPLOYMENT.md`, section 5), including the readiness
+   check with the production CA:
+
+   ```powershell
+   .venv\Scripts\python server\sim_client.py --server 192.168.3.32 --ca release\trust\netvoice-comm-ca.pem --name ReadinessCheck
+   ```
+
+   It must print `server identity verified for 192.168.3.32`, `server: netvoice-server/1.5.0` and `UDP voice
+   endpoint registered`. If it does not, stop: roll the server back to 1.3.0 and do not publish.
+5. **Publish** only after step 4 passes. Copy the candidate into `release/` (the 1.4.0 assets stay in the
+   `v1.4.0` GitHub release and in Git history):
+
+   ```powershell
+   Copy-Item release\candidate\1.5.0\* release\ -Force
+   .venv\Scripts\python release\tools\prepare_release.py verify release --channel stable --tag v1.5.0
+   ```
+
+   Commit `release/`, then follow sections 3, 4 (redeploy the website: its security text was updated for 1.5.0 and
+   must match the repository for the validation in section 6), 5 and 6 with `v1.5.0` in place of `v1.4.0`. The permanent links and QR code do not change.
+
 ## How the app decides that an update is genuine
 
 1. A stable app downloads `version.json` from `/releases/latest/download/` (GitHub never serves a draft or a
@@ -264,6 +316,8 @@ from it would make it a permanent trusted signer. See `DECISIONS.md`, D-UPD-02.)
 | Situation | Action |
 | --- | --- |
 | A published release is faulty | **Fix forward**: publish a corrected version with a higher versionCode. Android cannot downgrade an installed app in place, and the updater rejects older versions by design. |
+| 1.5.0 published while the server still runs 1.3.0 | Not an acceptable deployment order (section "NetVoice 1.5.0"). Upgrade the server to 1.5.0 as soon as an authorized window allows; updated phones show "Incompatible server version" until then. Putting the release back to draft only stops further updates. |
+| Communication CA or server key lost or exposed | `DEPLOYMENT.md`, section 3 (new certificate; withdrawn-key list `release/trust/netvoice-comm-denied-keys.txt`; new CA shipped in an app release). |
 | Stop a faulty release from spreading | `gh release edit vX.Y.Z --draft=true` (or delete it). `/releases/latest`, the website and update checks fall back to the previous stable release; phones already on the faulty version see "up to date" until a higher version is published. With no other stable release, the website shows its "no stable release" message and the app reports that none is published. |
 | Faulty website | Revert the website change on `main`, push, and run **Deploy download website** again. |
 | Local commits not wanted | Before pushing: `git reset --hard origin/main` discards them (destructive: check `git log origin/main..main` first). After pushing: `git revert <commit>`. |

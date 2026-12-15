@@ -39,6 +39,9 @@ signing.properties
 # Production-signed update-test builds are uploaded by the owner to the update-test prerelease; not committed.
 release/update-test/
 
+# Release candidates that must not be distributed yet (1.5.0 needs the upgraded server); copied to release/ at cutover.
+release/candidate/
+
 # Test recordings of received voice (NetVoice does not store voice messages)
 *.wav
 
