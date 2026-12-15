@@ -31,11 +31,12 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
-from nv2client import (ACK_INNER, AUDIO_INNER, HEADER, REGISTER, REGISTER_ACK, Client, InvalidTag,  # noqa: E402
-                       Key, tls_context, tone_frames)
+from nv2client import (ACK_INNER, AUDIO, AUDIO_INNER, CHALLENGE, CHALLENGE_INNER, HEADER,  # noqa: E402
+                       REGISTER, REGISTER_ACK, RESPONSE, Client, InvalidTag, Key, tls_context, tone_frames)
 
 warnings.filterwarnings("ignore", category=DeprecationWarning)  # TLS 1.0/1.1 probes
 RESULTS: list[dict] = []
+VALIDATING: list[bool] = []  # set when the server under test validates UDP endpoints (§4.2, 0f9df04+)
 
 
 def record(tid: str, title: str, ok: bool | None, evidence: str) -> None:
@@ -373,7 +374,8 @@ def plaintext_tests(py: str, server_dir: Path, out: Path, srv: Server, ca: str, 
 # --------------------------------------------------------------------------------------------------- UDP
 def udp_tests(srv: Server, ca: str) -> None:
     a = connect(srv.tcp, ca, "VerA")
-    ack = next(d for d in a.datagrams if a.try_open(d.data))
+    # From 0f9df04 a CHALLENGE (§4.2) arrives before the REGISTER_ACK; take the ACK itself.
+    ack = next(d for d in a.datagrams if (a.try_open(d.data) or (0,))[0] == REGISTER_ACK)
     ptype, pn, inner = a.try_open(ack.data)
     ack_kid = HEADER.unpack_from(ack.data)[3]
     try:
@@ -554,6 +556,11 @@ def udp_tests(srv: Server, ca: str) -> None:
     if hasattr(socket, "SIO_UDP_CONNRESET"):
         attacker.ioctl(socket.SIO_UDP_CONNRESET, False)
     attacker.settimeout(0.3)
+    if a.challenges():  # the server validates endpoints (protocol/README.md §4.2, from 0f9df04)
+        s_udp_10_validated(srv, a, b, general, frames, attacker)
+        attacker.close()
+        VALIDATING.append(True)
+        return udp_tests_rest(srv, ca, a, b, b2, c, d, e, general)
     reg = a.up.seal(REGISTER, b"")
     before = srv.stats()
     mark = len(srv.text())
@@ -595,7 +602,11 @@ def udp_tests(srv: Server, ca: str) -> None:
            f"next REGISTER it received {restored}. Confidentiality and integrity hold; availability is affected "
            f"for up to one keepalive interval (5 s)")
     attacker.close()
+    udp_tests_rest(srv, ca, a, b, b2, c, d, e, general)
 
+
+def udp_tests_rest(srv: Server, ca: str, a: Client, b: Client, b2: Client, c: Client, d: Client, e: Client,
+                   general: int) -> None:
     old_up, old_token, old_ids = b2.up, b2.welcome["session_token"], (b2.up.key_id, b2.down.key_id)
     wrong = Client("127.0.0.1", srv.tcp, tls_context(ca)).hello("VerB2", resume_token="0" * 32, heartbeat=False)
     nb2 = Client("127.0.0.1", srv.tcp, tls_context(ca))
@@ -648,6 +659,401 @@ def udp_tests(srv: Server, ca: str) -> None:
            f"sent 3000 in {spent:.2f} s; counters {counters}; not counted (lost in the operating system's receive "
            f"buffer): {3000 - counters['udp_unknown_key']}; registration still answered={alive}")
     for cl in (a, b, nb2, d, e, taker):
+        cl.close()
+
+
+# ------------------------------------------------------------------- endpoint validation (§4.2, 0f9df04+)
+def endpoint_ports(srv: Server, mark: int, name: str) -> list[str]:
+    return re.findall(rf"\({name}\) voice endpoint 127\.0\.0\.1:(\d+)", srv.text()[mark:])
+
+
+def raw_udp() -> socket.socket:
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.bind(("127.0.0.1", 0))
+    if hasattr(socket, "SIO_UDP_CONNRESET"):
+        s.ioctl(socket.SIO_UDP_CONNRESET, False)
+    s.settimeout(0.3)
+    return s
+
+
+def drain(s: socket.socket) -> list[bytes]:
+    out = []
+    try:
+        while True:
+            out.append(s.recv(4096))
+    except (socket.timeout, OSError):
+        pass
+    return out
+
+
+def kind(client: Client, data: bytes) -> str:
+    opened = client.try_open(data)
+    if not opened:
+        return f"unreadable {len(data)} B"
+    return f"{ {REGISTER_ACK: 'REGISTER_ACK', AUDIO: 'AUDIO', CHALLENGE: 'CHALLENGE'}.get(opened[0], opened[0])} " \
+           f"{len(data)} B"
+
+
+def s_udp_10_validated(srv: Server, a: Client, b: Client, general: int, frames: list[bytes],
+                       attacker: socket.socket) -> None:
+    pn, reg = a.seal_register()
+    before = srv.stats()
+    mark = len(srv.text())
+    attacker.sendto(reg, a.server_udp())  # the observer's copy arrives first
+    time.sleep(0.2)
+    a.sendto(reg)  # the client's own copy
+    acked = a.wait_ack(pn, 2) is not None
+    time.sleep(0.3)
+    moved = endpoint_ports(srv, mark, "VerA")
+    b.send({"type": "talk_request", "session_id": general})
+    gb = b.expect("talk_granted", timeout=3)
+    n_victim = len(a.audio_frames())
+    b.sendto(b.audio(general, gb["burst_id"], 0, frames[0]))
+    time.sleep(0.4)
+    victim_got = len(a.audio_frames()) - n_victim
+    stolen = [kind(a, x) for x in drain(attacker)]
+    b.send({"type": "talk_release", "session_id": general, "burst_id": gb["burst_id"]})
+    after = srv.stats()
+    counters = {k: delta(before, after, k) for k in ("udp_challenge_sent", "udp_endpoint_kept", "udp_registered",
+                                                     "udp_replay", "udp_challenge_failed")}
+    record("S-UDP-10", "Endpoint redirection (corrected in 0f9df04): a copied REGISTER that arrives first from "
+                       "another address does not move the voice endpoint; that address receives only one "
+                       "challenge it cannot answer",
+           not moved and acked and victim_got == 1 and stolen == ["CHALLENGE 56 B"]
+           and counters == {"udp_challenge_sent": 2, "udp_endpoint_kept": 1, "udp_registered": 0, "udp_replay": 1,
+                            "udp_challenge_failed": 0},
+           f"endpoint log lines after the copy: {moved or 'none'}; the observer received {stolen} (only the "
+           f"client's downlink key opens it); the client answered the probe and its REGISTER pn={pn} was "
+           f"acknowledged={acked}; audio frames to the client afterwards {victim_got}/1; counters {counters}")
+
+
+def validation_tests(srv: Server, ca: str) -> None:
+    server_udp = ("127.0.0.1", srv.udp)
+    spk = connect(srv.tcp, ca, "ValSpk")
+    trainees = {g["name"]: g["id"] for g in latest(spk, "roster")["groups"]}["Trainees"]
+    join(spk, trainees)
+
+    def speak(count: int, freq: float) -> None:
+        spk.send({"type": "talk_request", "session_id": trainees})
+        burst = spk.expect("talk_granted", timeout=3)["burst_id"]
+        for seq, pcm in enumerate(tone_frames(freq, count)):
+            spk.sendto(spk.audio(trainees, burst, seq, pcm))
+            time.sleep(0.02)
+        time.sleep(0.4)
+        spk.send({"type": "talk_release", "session_id": trainees, "burst_id": burst})
+        time.sleep(0.2)
+
+    def fresh(name: str) -> Client:
+        c = Client("127.0.0.1", srv.tcp, tls_context(ca))
+        assert c.hello(name)["type"] == "welcome"
+        c.auto_respond = False
+        c.open_udp()
+        return c
+
+    def counts(before: dict, after: dict, *keys: str) -> dict:
+        return {k: delta(before, after, k) for k in keys}
+
+    clients = [spk]
+
+    # S-VAL-01 first registration
+    v = fresh("ValFirst")
+    clients.append(v)
+    before, mark = srv.stats(), len(srv.text())
+    pn, reg = v.seal_register()
+    v.sendto(reg)
+    time.sleep(0.5)
+    ch = v.challenges()
+    early_acks = [d for d in v.datagrams if (v.try_open(d.data) or (0,))[0] == REGISTER_ACK]
+    early_moves = endpoint_ports(srv, mark, "ValFirst")
+    d0, echo, value = ch[0] if ch else (None, None, None)
+    up_opens = True
+    try:
+        v.up.open(d0.data)
+    except (InvalidTag, AttributeError):
+        up_opens = False
+    resp = v.response(value) if value else b""
+    v.udp.sendto(resp, server_udp)
+    ack = v.wait_ack(pn, 2)
+    after = srv.stats()
+    moves = endpoint_ports(srv, mark, "ValFirst")
+    c = counts(before, after, "udp_challenge_sent", "udp_registered")
+    record("S-VAL-01", "First registration: the server answers REGISTER with one 56-byte CHALLENGE under the "
+                       "downlink key echoing its packet number, and acknowledges only after a 48-byte RESPONSE",
+           len(ch) == 1 and len(d0.data) == 56 and d0.source == server_udp
+           and HEADER.unpack_from(d0.data)[3] == v.down.key_id and not up_opens and echo == pn
+           and not early_acks and not early_moves and len(resp) == 48 and ack is not None
+           and moves == [str(v.udp.getsockname()[1])] and c == {"udp_challenge_sent": 1, "udp_registered": 1},
+           f"challenges before answering {len(ch)} ({len(d0.data) if d0 else '-'} B, key id "
+           f"{d0 and HEADER.unpack_from(d0.data)[3]} = downlink {v.down.key_id}, opens with uplink={up_opens}, echo "
+           f"{echo} for REGISTER pn {pn}); ACKs before the RESPONSE {len(early_acks)}, endpoint lines "
+           f"{early_moves or 'none'}; RESPONSE {len(resp)} B -> ACK={ack is not None}, endpoint {moves}; "
+           f"counters {c}")
+
+    # S-VAL-11 randomness; only the latest challenge counts
+    r = fresh("ValRand")
+    clients.append(r)
+    pns = []
+    for _ in range(20):
+        p, data = r.seal_register()
+        r.sendto(data)
+        pns.append(p)
+        time.sleep(0.02)
+    time.sleep(0.5)
+    ch = r.challenges()
+    values = [x[2] for x in ch]
+    before = srv.stats()
+    r.udp.sendto(r.response(ch[0][2]), server_udp)  # superseded by the 19 later ones
+    time.sleep(0.3)
+    last = [x for x in ch if x[1] == pns[-1]]
+    r.udp.sendto(r.response(last[0][2]), server_udp)
+    ack = r.wait_ack(pns[-1], 2)
+    after = srv.stats()
+    c = counts(before, after, "udp_challenge_failed", "udp_registered")
+    record("S-VAL-11", "Challenge values are fresh and random (20 REGISTERs -> 20 distinct 16-byte values); only "
+                       "the latest outstanding challenge is accepted",
+           len(ch) == 20 and len(set(values)) == 20 and all(len(x) == 16 for x in values)
+           and sorted(x[1] for x in ch) == pns and ack is not None
+           and c == {"udp_challenge_failed": 1, "udp_registered": 1},
+           f"{len(ch)} challenges, {len(set(values))} distinct values, echoes match the 20 REGISTER pns="
+           f"{sorted(x[1] for x in ch) == pns}; answering the first (superseded) one -> counters "
+           f"{c['udp_challenge_failed']} failed; answering the latest -> ACK={ack is not None}; counters {c}")
+
+    # S-VAL-04 legitimate network change: the old path is gone
+    m = connect(srv.tcp, ca, "ValMove")
+    clients.append(m)
+    join(m, trainees)
+    m.udp.close()
+    new = m.new_udp_socket()
+    m.udp = new
+    before, mark = srv.stats(), len(srv.text())
+    t0 = time.perf_counter()
+    pn, reg = m.seal_register()
+    m.sendto(reg)
+    ack = m.wait_ack(pn, 2)
+    moves = endpoint_ports(srv, mark, "ValMove")
+    n0 = len(m.audio_frames())
+    speak(5, 660)
+    got = [x for x in m.audio_frames()[n0:] if x[0].sock is new]
+    after = srv.stats()
+    c = counts(before, after, "udp_challenge_sent", "udp_registered", "udp_endpoint_kept")
+    record("S-VAL-04", "Legitimate address change (old socket closed): the endpoint moves after one challenge "
+                       "round trip and voice reaches the new address",
+           ack is not None and moves == [str(new.getsockname()[1])] and len(got) == 5
+           and c == {"udp_challenge_sent": 2, "udp_registered": 1, "udp_endpoint_kept": 0},
+           f"REGISTER from the new socket -> ACK after {((ack.at - t0) * 1000) if ack else float('nan'):.1f} ms "
+           f"(REGISTER, CHALLENGE, RESPONSE, ACK); endpoint {moves}; audio frames on the new socket {len(got)}/5; "
+           f"counters {c} (one candidate challenge, one unanswered probe to the closed socket)")
+
+    # S-VAL-05 RESPONSE copies and replays
+    w = connect(srv.tcp, ca, "ValResp")
+    clients.append(w)
+    w.auto_respond = False
+    s1, s2, snoop = w.udp, w.new_udp_socket(), raw_udp()
+    n = len(w.datagrams)
+    before, mark = srv.stats(), len(srv.text())
+    pn, reg = w.seal_register()
+    w.sendto(reg, s2)
+    time.sleep(0.3)
+    ch = w.challenges(n)
+    cand = next(x for x in ch if x[0].sock is s2)
+    probe = next((x for x in ch if x[0].sock is s1), None)
+    resp = w.response(cand[2])
+    snoop.sendto(resp, server_udp)  # a copy from another address, first
+    time.sleep(0.2)
+    s2.sendto(resp, server_udp)  # the genuine one, same packet number
+    ack = w.wait_ack(pn, 2)
+    moved = endpoint_ports(srv, mark, "ValResp")
+    snoop_got = drain(snoop)
+    s1.sendto(resp, server_udp)  # the same RESPONSE from the still-probed old address: decrypts, then a replay
+    s2.sendto(resp, server_udp)  # replay from the new endpoint: no challenge is outstanding there
+    s2.sendto(w.response(cand[2]), server_udp)  # the used challenge again under a fresh packet number
+    time.sleep(0.3)
+    after = srv.stats()
+    c = counts(before, after, "udp_response_unexpected", "udp_replay", "udp_registered", "udp_challenge_failed")
+    record("S-VAL-05", "A RESPONSE copied to another address is dropped before decryption and does not use up "
+                       "the genuine packet number; replayed and reused responses are dropped",
+           probe is not None and ack is not None and moved == [str(s2.getsockname()[1])] and not snoop_got
+           and c == {"udp_response_unexpected": 3, "udp_replay": 1, "udp_registered": 1,
+                     "udp_challenge_failed": 0},
+           f"candidate challenge on the new socket, probe on the old={probe is not None}; copy from another "
+           f"address first, then the genuine RESPONSE -> ACK={ack is not None}, endpoint {moved}; replies to the "
+           f"copier {len(snoop_got)}; then replay from the probed address, replay and reuse from the new endpoint; "
+           f"counters {c}")
+    snoop.close()
+
+    # S-VAL-07 forged and wrong-content responses; a pending probe returns the endpoint
+    k = connect(srv.tcp, ca, "ValTag")
+    clients.append(k)
+    k.auto_respond = False
+    s1, s2 = k.udp, k.new_udp_socket()
+    n = len(k.datagrams)
+    before, mark = srv.stats(), len(srv.text())
+    pn, reg = k.seal_register()
+    k.sendto(reg, s2)
+    time.sleep(0.3)
+    ch = k.challenges(n)
+    cand = next(x for x in ch if x[0].sock is s2)
+    probe = next(x for x in ch if x[0].sock is s1)
+    s2.sendto(k.response(bytes(16)), server_udp)  # authentic, wrong content
+    resp = k.response(cand[2])
+    s2.sendto(resp[:-1] + bytes([resp[-1] ^ 1]), server_udp)  # forged tag, same packet number as the genuine one
+    time.sleep(0.2)
+    s2.sendto(resp, server_udp)
+    ack1 = k.wait_ack(pn, 2)
+    time.sleep(0.2)
+    s1.sendto(k.response(probe[2]), server_udp)  # the old endpoint answers its probe
+    time.sleep(0.4)
+    moved = endpoint_ports(srv, mark, "ValTag")
+    after = srv.stats()
+    c = counts(before, after, "udp_challenge_failed", "udp_auth_failed", "udp_registered", "udp_endpoint_kept",
+               "udp_challenge_sent")
+    record("S-VAL-07", "A forged RESPONSE fails authentication without consuming its packet number; a wrong "
+                       "challenge value fails; a pending probe answered later returns the endpoint",
+           ack1 is not None and moved == [str(s2.getsockname()[1]), str(s1.getsockname()[1])]
+           and c == {"udp_challenge_failed": 1, "udp_auth_failed": 1, "udp_registered": 2, "udp_endpoint_kept": 1,
+                     "udp_challenge_sent": 2},
+           f"wrong value and forged tag first, then the genuine RESPONSE -> ACK={ack1 is not None}; then the probe "
+           f"answer from the old socket; endpoint lines {moved} (new, then old again); counters {c}")
+
+    # S-VAL-06 expiry
+    x = connect(srv.tcp, ca, "ValExp")
+    clients.append(x)
+    x.auto_respond = False
+    s2 = x.new_udp_socket()
+    n = len(x.datagrams)
+    before, mark = srv.stats(), len(srv.text())
+    pn, reg = x.seal_register()
+    x.sendto(reg, s2)
+    time.sleep(0.3)
+    cand = next(y for y in x.challenges(n) if y[0].sock is s2)
+    time.sleep(5.2)  # HubConfig.challenge_timeout_ms = 5000
+    s2.sendto(x.response(cand[2]), server_udp)
+    late_ack = x.wait_ack(pn, 1)
+    moved_late = endpoint_ports(srv, mark, "ValExp")
+    n = len(x.datagrams)
+    pn2, reg = x.seal_register()
+    x.sendto(reg, s2)
+    time.sleep(0.3)
+    cand2 = next(y for y in x.challenges(n) if y[0].sock is s2)
+    s2.sendto(x.response(cand2[2]), server_udp)
+    ack2 = x.wait_ack(pn2, 2)
+    after = srv.stats()
+    c = counts(before, after, "udp_challenge_sent", "udp_challenge_failed", "udp_registered")
+    record("S-VAL-06", "A challenge answered after 5 s is refused and the endpoint does not move; a fresh "
+                       "REGISTER starts a new validation",
+           late_ack is None and not moved_late and ack2 is not None
+           and c == {"udp_challenge_sent": 4, "udp_challenge_failed": 1, "udp_registered": 1},
+           f"answer after 5.5 s -> ACK={late_ack is not None}, endpoint lines {moved_late or 'none'}; fresh "
+           f"REGISTER and answer -> ACK={ack2 is not None}; counters {c} (2 challenges per attempt: candidate "
+           f"and a new probe after the old one expired)")
+
+    # S-VAL-08 server-to-client types sent to the server
+    t = connect(srv.tcp, ca, "ValType")
+    clients.append(t)
+    n = len(t.datagrams)
+    before = srv.stats()
+    t.sendto(t.up.seal(REGISTER_ACK, bytes(8)))
+    t.sendto(t.up.seal(CHALLENGE, bytes(CHALLENGE_INNER.size)))
+    t.sendto(t.down.seal(CHALLENGE, bytes(CHALLENGE_INNER.size)))  # a challenge reflected back to the server
+    time.sleep(0.4)
+    after = srv.stats()
+    c = counts(before, after, "udp_unexpected_type", "udp_unknown_key", "udp_auth_failed")
+    record("S-VAL-08", "REGISTER_ACK and CHALLENGE datagrams sent to the server are dropped by type before any "
+                       "key lookup", c == {"udp_unexpected_type": 3, "udp_unknown_key": 0, "udp_auth_failed": 0}
+           and len(t.datagrams) == n, f"counters {c}; replies {len(t.datagrams) - n}")
+
+    # S-VAL-09 reflection
+    y = connect(srv.tcp, ca, "ValRefl")
+    clients.append(y)
+    y.auto_respond = False
+    att = raw_udp()
+    before, mark = srv.stats(), len(srv.text())
+    pn, reg = y.seal_register()
+    for _ in range(10):
+        att.sendto(reg, server_udp)
+    time.sleep(0.3)
+    for _ in range(3):
+        att.sendto(y.seal_register()[1], server_udp)
+    time.sleep(0.4)
+    got = [kind(y, z) for z in drain(att)]
+    after = srv.stats()
+    moved = endpoint_ports(srv, mark, "ValRefl")
+    c = counts(before, after, "udp_challenge_sent", "udp_replay", "udp_registered")
+    record("S-VAL-09", "Reflection is bounded: 10 copies of one REGISTER give one challenge; each fresh REGISTER "
+                       "gives one 56-byte challenge; the validated endpoint gets one probe",
+           got == ["CHALLENGE 56 B"] * 4 and c == {"udp_challenge_sent": 5, "udp_replay": 9, "udp_registered": 0}
+           and not moved,
+           f"another address sent 13 x 32 B (10 copies + 3 fresh authentic REGISTERs) = 416 B and received "
+           f"{got} = {56 * len(got)} B; counters {c}; endpoint lines {moved or 'none'}. Sending fresh REGISTERs "
+           f"requires the uplink key or capturing them")
+    att.close()
+
+    # S-VAL-03 on-path relay (documented residual)
+    z = connect(srv.tcp, ca, "ValRelay")
+    clients.append(z)
+    join(z, trainees)
+    z.auto_respond = False
+    relay = raw_udp()
+    n = len(z.datagrams)
+    before, mark = srv.stats(), len(srv.text())
+    pn, reg = z.seal_register()
+    relay.sendto(reg, server_udp)  # an on-path relay forwards the phone's REGISTER from its own address
+    time.sleep(0.3)
+    to_relay = drain(relay)
+    opened = z.try_open(to_relay[0]) if to_relay else None
+    if opened and opened[0] == CHALLENGE:
+        # The relay passes the challenge to the phone and the phone's answer back; on loopback the relay cannot
+        # forge the server's source address, so the phone's answer is produced here with its keys and relayed.
+        relay.sendto(z.response(CHALLENGE_INNER.unpack(opened[2])[1]), server_udp)
+    time.sleep(0.3)
+    moved1 = endpoint_ports(srv, mark, "ValRelay")
+    nz = len(z.audio_frames())
+    speak(3, 550)
+    via_relay = [kind(z, q) for q in drain(relay)]
+    phone_while = len(z.audio_frames()) - nz
+    probe = next((q for q in z.challenges(n) if q[0].sock is z.udp), None)
+    if probe:
+        z.udp.sendto(z.response(probe[2]), server_udp)
+    ack = z.wait_ack(pn, 2)
+    moved2 = endpoint_ports(srv, mark, "ValRelay")
+    nz = len(z.audio_frames())
+    speak(3, 550)
+    phone_after = len(z.audio_frames()) - nz
+    after = srv.stats()
+    c = counts(before, after, "udp_registered", "udp_endpoint_kept")
+    returned = moved2[-1:] == [str(z.udp.getsockname()[1])] and phone_after == 3
+    record("S-VAL-03", "On-path relay (documented residual in protocol/README.md §4.2): a relay that forwards the "
+                       "phone's REGISTER and its answer moves the endpoint until the phone answers the probe at "
+                       "its validated address", None if returned else False,
+           f"endpoint lines {moved1} while relayed; relayed voice {via_relay} (only the phone's downlink key "
+           f"opens it), frames to the phone meanwhile {phone_while}; probe answered from the phone's own socket "
+           f"-> ACK={ack is not None}, endpoint lines {moved2}, frames to the phone afterwards {phone_after}/3; "
+           f"counters {c}. Confidentiality and integrity hold; the relay can only delay or drop")
+    relay.close()
+
+    # S-VAL-10 state cleared when the TCP connection ends
+    g = connect(srv.tcp, ca, "ValGone")
+    g.auto_respond = False
+    s2 = g.new_udp_socket()
+    n = len(g.datagrams)
+    pn, reg = g.seal_register()
+    g.sendto(reg, s2)
+    time.sleep(0.3)
+    cand = next(q for q in g.challenges(n) if q[0].sock is s2)
+    resp = g.response(cand[2])
+    g.close()
+    time.sleep(0.5)
+    before, mark = srv.stats(), len(srv.text())
+    s2.sendto(resp, server_udp)
+    time.sleep(0.3)
+    after = srv.stats()
+    c = counts(before, after, "udp_unknown_key", "udp_registered")
+    record("S-VAL-10", "Validation state and keys are discarded when the TCP connection ends: a pending answer "
+                       "sent afterwards is dropped as an unknown key",
+           c == {"udp_unknown_key": 1, "udp_registered": 0} and not endpoint_ports(srv, mark, "ValGone"),
+           f"counters {c}")
+    s2.close()
+    for cl in clients:
         cl.close()
 
 
@@ -753,6 +1159,9 @@ def rekey_tests(server_dir: Path, certs: Path) -> None:
                           if t == REGISTER_ACK]
             return found
 
+        # Expected packet numbers are counted, not fixed: from 0f9df04 the first registration adds a CHALLENGE
+        # (downlink) and a RESPONSE (uplink), so every later number is one higher than in protocol 2 before it.
+        old_down_next = len(opened_after(r, 0, old_down))
         stale_before = stats["voice_keys_ack_stale"]
         r.send({"type": "voice_keys_ack", "epoch": vk["voice"]["epoch"] + 5})
         mark = len(r.datagrams)
@@ -767,6 +1176,7 @@ def rekey_tests(server_dir: Path, certs: Path) -> None:
         time.sleep(0.4)
         step2 = acks(mark)
         mark = len(r.datagrams)
+        old_up_pn = old_up.next_pn
         r.sendto(old_up.seal(REGISTER, b""))  # in flight under the replaced key, within the grace period
         time.sleep(0.4)
         step3 = acks(mark)
@@ -778,15 +1188,15 @@ def rekey_tests(server_dir: Path, certs: Path) -> None:
         step4 = acks(mark)
         unknown = stats["udp_unknown_key"] - unknown_before
         ok = (vk["voice"]["epoch"] == 1 and len(ids) == 4 and new_up.key != old_up.key
-              and new_down.key != old_down.key and stale == 1 and step1 == [("old", 8, 0)]
-              and step2 == [("new", 0, 1)] and step3 == [("new", 1, 8)] and step4 == [] and unknown == 1)
+              and new_down.key != old_down.key and stale == 1 and step1 == [("old", old_down_next, 0)]
+              and step2 == [("new", 0, 1)] and step3 == [("new", 1, old_up_pn)] and step4 == [] and unknown == 1)
         record("S-KEY-01", "Rekey (limits lowered in-process to 8 and 16): fresh keys and ids; a wrong epoch is "
                            "ignored; the downlink switches only after voice_keys_ack; the replaced uplink key works "
                            "only during the grace period", ok,
                f"voice_keys epoch={vk['voice']['epoch']} after 8 packets; 4 distinct key ids={len(ids) == 4}; "
                f"ack with a wrong epoch -> voice_keys_ack_stale +{stale}; (key, ack pn, echoed pn) before the "
                f"ack {step1}, after it {step2}; old uplink key within 1.5 s grace {step3}, after it {step4} "
-               f"(udp_unknown_key +{unknown})")
+               f"(udp_unknown_key +{unknown}); expected old downlink pn {old_down_next}, old uplink pn {old_up_pn}")
         r.close()
 
         q = Client("127.0.0.1", server.tcp_port, tls_context(ca))
@@ -849,6 +1259,8 @@ def main() -> None:
             plaintext_tests(args.python, args.server_dir, args.out, srv, ca, cert, key)
         if "udp" in only:
             udp_tests(srv, ca)
+            if VALIDATING:
+                validation_tests(srv, ca)
     finally:
         srv.stop()
     if "cert" in only:

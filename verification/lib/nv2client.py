@@ -22,9 +22,11 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 HEADER = struct.Struct(">HBBIQ")  # magic, version, type, key_id, packet_number (protocol/README.md)
 MAGIC, VERSION = 0x4E56, 2
-REGISTER, REGISTER_ACK, AUDIO = 1, 2, 3
+REGISTER, REGISTER_ACK, AUDIO, CHALLENGE, RESPONSE = 1, 2, 3, 4, 5
 AUDIO_INNER = struct.Struct(">IIIH")  # speaker client_id, session_id, burst_id, sequence
 ACK_INNER = struct.Struct(">Q")
+CHALLENGE_INNER = struct.Struct(">Q16s")  # REGISTER packet number it answers, 16 challenge bytes (§4.2, 0f9df04+)
+RECENT_REGISTERS = 8  # a CHALLENGE must echo one of the client's last 8 REGISTER packet numbers (§4.2 rule 4)
 FRAME_BYTES = 640
 TAG = 16
 READ_POLL_S = 0.01  # the reader holds the TLS lock at most this long, so senders are never blocked for long
@@ -59,10 +61,12 @@ class Key:
         assert len(self.key) == 32 and len(self.iv) == 12, "unexpected key or IV length"
         self.aead = AESGCM(self.key)
         self.next_pn = 0
+        self._pn_lock = threading.Lock()  # RESPONSEs are sealed on the UDP reader thread
 
     def seal(self, ptype: int, inner: bytes, pn: int | None = None) -> bytes:
         if pn is None:
-            pn, self.next_pn = self.next_pn, self.next_pn + 1
+            with self._pn_lock:
+                pn, self.next_pn = self.next_pn, self.next_pn + 1
         header = HEADER.pack(MAGIC, VERSION, ptype, self.key_id, pn)
         return header + self.aead.encrypt(nonce(self.iv, pn), inner, header)
 
@@ -96,6 +100,7 @@ class Datagram:
     data: bytes
     source: tuple[str, int]
     at: float
+    sock: socket.socket | None = None  # the local socket it arrived on
 
 
 @dataclass(eq=False)  # identity semantics: clients are used as dict keys
@@ -128,6 +133,12 @@ class Client:
         self.up: Key | None = None
         self.down: Key | None = None
         self.udp: socket.socket | None = None
+        # Endpoint validation (protocol/README.md §4.2 from 0f9df04): answer an authentic CHALLENGE that echoes one
+        # of the last RECENT_REGISTERS REGISTER packet numbers, from the socket it arrived on. Attack tests turn
+        # auto_respond off and answer (or forward) challenges themselves.
+        self.auto_respond = True
+        self.recent_registers: list[int] = []
+        self.answered: list[tuple[int, bytes, int]] = []  # (echoed REGISTER pn, challenge bytes, RESPONSE pn)
         threading.Thread(target=self._read_tcp, daemon=True).start()
 
     # ------------------------------------------------------------- TCP (TLS)
@@ -240,19 +251,68 @@ class Client:
                 if sock.fileno() == -1:
                     return
                 continue
+            d = Datagram(data, source, time.perf_counter(), sock)
             with self._cond:
-                self.datagrams.append(Datagram(data, source, time.perf_counter()))
+                self.datagrams.append(d)
                 self._cond.notify_all()
+            if self.auto_respond:
+                self.answer_challenge(d)
+
+    def server_udp(self) -> tuple[str, int]:
+        assert self.welcome is not None
+        return self.host, int(self.welcome["udp_port"])
+
+    def open_challenge(self, d: Datagram) -> tuple[int, bytes] | None:
+        """(echoed REGISTER pn, challenge bytes) if ``d`` is a CHALLENGE this client must accept (§4.2 rule 4)."""
+        if self.down is None or d.source != self.server_udp():
+            return None
+        opened = self.try_open(d.data)
+        if not opened or opened[0] != CHALLENGE or len(opened[2]) != CHALLENGE_INNER.size:
+            return None
+        echoed, challenge = CHALLENGE_INNER.unpack(opened[2])
+        return (echoed, challenge) if echoed in self.recent_registers else None
+
+    def response(self, challenge: bytes) -> bytes:
+        assert self.up is not None
+        return self.up.seal(RESPONSE, challenge)
+
+    def answer_challenge(self, d: Datagram) -> bool:
+        got = self.open_challenge(d)
+        if got is None or any(a[1] == got[1] for a in self.answered):
+            return False
+        data = self.response(got[1])
+        self.answered.append((got[0], got[1], HEADER.unpack_from(data)[4]))
+        (d.sock or self.udp).sendto(data, self.server_udp())
+        return True
+
+    def challenges(self, since: int = 0) -> list[tuple[Datagram, int, bytes]]:
+        """Every authentic CHALLENGE received (from index ``since`` of ``datagrams``)."""
+        out = []
+        with self._cond:
+            items = list(self.datagrams[since:])
+        for d in items:
+            opened = self.try_open(d.data)
+            if opened and opened[0] == CHALLENGE and len(opened[2]) == CHALLENGE_INNER.size:
+                out.append((d,) + CHALLENGE_INNER.unpack(opened[2]))
+        return out
 
     def sendto(self, data: bytes, sock: socket.socket | None = None) -> None:
         assert self.welcome is not None
         (sock or self.udp).sendto(data, (self.host, int(self.welcome["udp_port"])))
 
-    def register(self, sock: socket.socket | None = None, timeout: float = 2.0) -> bool:
-        """Send an authenticated REGISTER and wait for a REGISTER_ACK that echoes its packet number."""
+    def seal_register(self) -> tuple[int, bytes]:
+        """A fresh REGISTER, remembered so that a CHALLENGE echoing it is accepted."""
         assert self.up is not None
-        pn = self.up.next_pn
-        self.sendto(self.up.seal(REGISTER, b""), sock)
+        data = self.up.seal(REGISTER, b"")
+        pn = HEADER.unpack_from(data)[4]
+        self.recent_registers = (self.recent_registers + [pn])[-RECENT_REGISTERS:]
+        return pn, data
+
+    def register(self, sock: socket.socket | None = None, timeout: float = 2.0) -> bool:
+        """Send an authenticated REGISTER and wait for a REGISTER_ACK that echoes its packet number. With a server
+        that validates endpoints (§4.2), the reader thread answers the CHALLENGE in between."""
+        pn, data = self.seal_register()
+        self.sendto(data, sock)
         return self.wait_ack(pn, timeout) is not None
 
     def wait_ack(self, pn: int, timeout: float = 2.0) -> Datagram | None:
