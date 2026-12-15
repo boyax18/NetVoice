@@ -7,7 +7,9 @@ The Hub performs no I/O. The transport layer supplies three callbacks:
 * ``sendto(data, address)``  – send a UDP datagram.
 
 and a monotonic clock (seconds). This makes every rule in protocol/README.md
-testable deterministically without sockets.
+testable deterministically without sockets. Control frames reach the Hub already decrypted by TLS
+(``server.py``); UDP datagrams arrive sealed and are opened and re-sealed here (``voicecrypto``).
+Keys and tokens are never logged.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ from typing import Any, Callable
 
 from . import __version__
 from .protocol import (
+    ACK_INNER,
     AUDIO_FORMAT,
     HEARTBEAT_INTERVAL_MS,
     HEARTBEAT_TIMEOUT_MS,
@@ -32,13 +35,14 @@ from .protocol import (
     UDP_PORT,
     MessageError,
     PacketError,
-    decode_packet,
-    encode_packet,
+    decode_audio_inner,
+    decode_header,
     normalize_username,
     parse_body,
     username_key,
     validate_client_message,
 )
+from .voicecrypto import PACKET_LIMIT, REKEY_AFTER_PACKETS, ReceiveKey, VoiceKeys
 
 log = logging.getLogger("netvoice.hub")
 
@@ -100,7 +104,7 @@ class Client:
     name: str
     conn: Any
     session_token: str
-    udp_token: bytes
+    voice: VoiceKeys  # current key epoch
     connected_at: float
     last_seen: float
     control_bucket: TokenBucket
@@ -111,6 +115,8 @@ class Client:
     return_group: "Session | None" = None  # group to go back to when the current direct session ends
     invalid_messages: int = 0
     open: bool = True
+    voice_next: VoiceKeys | None = None  # rekey sent; downlink switches when the client acknowledges it
+    retired_up: list[tuple[ReceiveKey, float]] = field(default_factory=list)  # old uplink keys until expiry
 
     @property
     def key(self) -> str:
@@ -165,6 +171,9 @@ class HubConfig:
     heartbeat_timeout_ms: int = HEARTBEAT_TIMEOUT_MS
     invite_timeout_ms: int = INVITE_TIMEOUT_MS
     switch_timeout_ms: int = 60_000
+    rekey_after_packets: int = REKEY_AFTER_PACKETS
+    packet_limit: int = PACKET_LIMIT
+    key_grace_ms: int = 10_000  # how long a replaced uplink key still opens in-flight datagrams
 
 
 class Hub:
@@ -194,6 +203,8 @@ class Hub:
         self._touched: dict[int, str] = {}
         self._dirty: set[int] = set()
         self._roster_dirty = False
+        self._uplink: dict[int, tuple[Client, ReceiveKey]] = {}  # uplink key id -> owner and key
+        self._key_ids: set[int] = set()  # every live key id, both directions
         for index, name in enumerate(config.groups, start=1):
             self.sessions[index] = Session(index, "group", name)
 
@@ -230,7 +241,7 @@ class Hub:
             name=name,
             conn=conn,
             session_token=secrets.token_hex(16),
-            udp_token=secrets.token_bytes(8),
+            voice=self._new_keys(0),
             connected_at=now,
             last_seen=now,
             control_bucket=TokenBucket(CONTROL_RATE, CONTROL_BURST, now),
@@ -238,6 +249,7 @@ class Hub:
         )
         self._next_client_id += 1
         self.clients[client.id] = client
+        self._uplink[client.voice.up.key_id] = (client, client.voice.up)
         self.stats["clients_accepted"] += 1
         log.info("client %s connected as %r", client.id, client.name)
         self._send(client, {
@@ -248,7 +260,7 @@ class Hub:
             "username": client.name,
             "session_token": client.session_token,
             "udp_port": self.config.udp_port,
-            "udp_token": client.udp_token.hex(),
+            "voice": client.voice.export(),
             "heartbeat_interval_ms": HEARTBEAT_INTERVAL_MS,
             "heartbeat_timeout_ms": self.config.heartbeat_timeout_ms,
             "max_talk_ms": self.config.max_talk_ms,
@@ -292,6 +304,7 @@ class Hub:
         self._leave(client, to_lobby=False)
         self.clients.pop(client.id, None)
         client.udp_addr = None
+        self._forget_keys(client)
         self._roster_dirty = True
         self.stats["clients_dropped"] += 1
         log.info("client %s (%s) disconnected%s", client.id, client.name, f" ({bye})" if bye else "")
@@ -304,6 +317,7 @@ class Hub:
         """Enforce heartbeat and talk-duration timeouts. Call a few times per second."""
         now = self._clock()
         self._expire_invitations(now)
+        self._expire_retired_keys(now)
         timeout_s = self.config.heartbeat_timeout_ms / 1000.0
         for client in list(self.clients.values()):
             if now - client.last_seen > timeout_s:
@@ -336,6 +350,19 @@ class Hub:
 
     def _on_bye(self, client: Client, message: dict[str, Any]) -> None:
         self.drop(client)
+
+    def _on_voice_keys_ack(self, client: Client, message: dict[str, Any]) -> None:
+        pending = client.voice_next
+        if pending is None or message["epoch"] != pending.epoch:
+            self.stats["voice_keys_ack_stale"] += 1
+            return
+        old = client.voice
+        client.voice, client.voice_next = pending, None
+        # The old downlink key is never used again. The old uplink key opens in-flight datagrams for a grace period.
+        self._key_ids.discard(old.down.key_id)
+        client.retired_up.append((old.up, self._clock() + self.config.key_grace_ms / 1000.0))
+        self.stats["voice_rekeyed"] += 1
+        log.info("client %s voice keys now at epoch %s", client.id, pending.epoch)
 
     def _on_leave(self, client: Client, message: dict[str, Any]) -> None:
         session = client.session
@@ -703,34 +730,109 @@ class Hub:
                 if client.open:
                     self._send(client, roster)
 
+    # ------------------------------------------------------------------ keys
+    def _new_key_id(self) -> int:
+        while True:
+            key_id = secrets.randbits(32)
+            if key_id and key_id not in self._key_ids:
+                self._key_ids.add(key_id)
+                return key_id
+
+    def _new_keys(self, epoch: int) -> VoiceKeys:
+        return VoiceKeys.generate(epoch, self._new_key_id, self.config.packet_limit)
+
+    def _forget_keys(self, client: Client) -> None:
+        """Invalidate every key of a closed connection: its datagrams are then dropped as unknown."""
+        epochs = [client.voice] + ([client.voice_next] if client.voice_next is not None else [])
+        retired = [key for key, _ in client.retired_up]
+        for key in [keys.up for keys in epochs] + retired:
+            self._uplink.pop(key.key_id, None)
+        for key_id in [keys.up.key_id for keys in epochs] + [keys.down.key_id for keys in epochs] + \
+                [key.key_id for key in retired]:
+            self._key_ids.discard(key_id)
+        client.voice_next = None
+        client.retired_up.clear()
+
+    def _expire_retired_keys(self, now: float) -> None:
+        for client in self.clients.values():
+            if client.retired_up and any(until <= now for _, until in client.retired_up):
+                keep = []
+                for key, until in client.retired_up:
+                    if until <= now:
+                        self._uplink.pop(key.key_id, None)
+                        self._key_ids.discard(key.key_id)
+                    else:
+                        keep.append((key, until))
+                client.retired_up = keep
+
+    def _maybe_rekey(self, client: Client) -> None:
+        """Start a new key epoch once a key in either direction has carried ``rekey_after_packets``."""
+        if client.voice_next is not None or not client.open:
+            return
+        pending = self._new_keys(client.voice.epoch + 1)
+        client.voice_next = pending
+        self._uplink[pending.up.key_id] = (client, pending.up)
+        self.stats["voice_rekey_started"] += 1
+        self._send(client, {"type": "voice_keys", "voice": pending.export()})
+
+    def _seal_to(self, client: Client, ptype: int, inner: bytes) -> bytes | None:
+        key = client.voice.down
+        if key.exhausted:
+            self.stats["udp_send_key_exhausted"] += 1
+            self.drop(client, bye="protocol_error")  # the client never confirmed the rekey
+            return None
+        data = key.seal(ptype, inner)
+        if key.next_packet_number >= self.config.rekey_after_packets:
+            self._maybe_rekey(client)
+        return data
+
     # ------------------------------------------------------------------ UDP
     def datagram(self, data: bytes, addr: Address) -> None:
         try:
-            packet = decode_packet(data)
+            header = decode_header(data)
         except PacketError as exc:
             self.stats[f"udp_invalid_{exc.reason}"] += 1
             return
-        if packet.type == PT_REGISTER:
-            self._register(packet, addr)
-        elif packet.type == PT_AUDIO:
-            self._relay(packet, data, addr)
-        else:
+        if header.type == PT_REGISTER_ACK:
             self.stats["udp_unexpected_type"] += 1
-
-    def _register(self, packet: Any, addr: Address) -> None:
-        client = self.clients.get(packet.client_id)
-        if client is None or not client.open or not hmac.compare_digest(packet.payload, client.udp_token):
-            self.stats["udp_register_rejected"] += 1
             return
+        entry = self._uplink.get(header.key_id)
+        if entry is None:
+            self.stats["udp_unknown_key"] += 1
+            return
+        client, key = entry
+        if not client.open:
+            self.stats["udp_unknown_key"] += 1
+            return
+        try:
+            inner = key.open(data, header.packet_number)
+        except PacketError as exc:
+            self.stats[f"udp_{exc.reason}"] += 1
+            return
+        if key is client.voice.up and header.packet_number + 1 >= self.config.rekey_after_packets:
+            self._maybe_rekey(client)  # late datagrams under a retired key must not start another epoch
+        if header.type == PT_REGISTER:
+            self._register(client, header.packet_number, addr)
+        else:
+            self._relay(client, inner, addr)
+        self._flush()
+
+    def _register(self, client: Client, packet_number: int, addr: Address) -> None:
+        """An authenticated, fresh REGISTER proves possession of the uplink key: record its source address."""
         if client.udp_addr != addr:
             log.info("client %s (%s) voice endpoint %s:%s", client.id, client.name, addr[0], addr[1])
             client.udp_addr = addr
             self.stats["udp_registered"] += 1
-        self._sendto(encode_packet(PT_REGISTER_ACK, client.id, sequence=packet.sequence), addr)
+        ack = self._seal_to(client, PT_REGISTER_ACK, ACK_INNER.pack(packet_number))
+        if ack is not None:
+            self._sendto(ack, addr)
 
-    def _relay(self, packet: Any, data: bytes, addr: Address) -> None:
-        client = self.clients.get(packet.client_id)
-        if client is None or client.udp_addr is None or client.udp_addr != addr:
+    def _relay(self, client: Client, inner: bytes, addr: Address) -> None:
+        packet = decode_audio_inner(inner)
+        if packet.client_id != client.id:
+            self.stats["audio_drop_wrong_sender"] += 1
+            return
+        if client.udp_addr is None or client.udp_addr != addr:
             self.stats["audio_drop_unregistered"] += 1
             return
         session = client.session
@@ -750,10 +852,12 @@ class Hub:
             self.stats["audio_drop_rate_limited"] += 1
             return
         self.stats["audio_accepted"] += 1
-        for member in session.members.values():
-            if member is not client and member.udp_addr is not None:
-                self._sendto(data, member.udp_addr)
-                self.stats["audio_forwarded"] += 1
+        for member in list(session.members.values()):
+            if member is not client and member.udp_addr is not None and member.open:
+                sealed = self._seal_to(member, PT_AUDIO, inner)
+                if sealed is not None:
+                    self._sendto(sealed, member.udp_addr)
+                    self.stats["audio_forwarded"] += 1
 
 
 def _error(code: str, message: str, fatal: bool) -> dict[str, Any]:

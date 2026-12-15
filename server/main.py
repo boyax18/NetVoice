@@ -1,16 +1,20 @@
 """NetVoice server command-line entry point.
 
-Usage (from the repository root):
+Usage (from the repository root, in the virtual environment with server/requirements.txt):
 
-    python server\\main.py [--host 0.0.0.0] [--tcp-port 6000] [--udp-port 6001]
+    python server\\main.py --tls-cert server.pem --tls-key server.key
+                          [--host 0.0.0.0] [--tcp-port 6000] [--udp-port 6001]
                           [--groups "General,Staff,Trainees"] [--floor session|global]
                           [--max-talk-seconds 60] [--max-clients 64] [--verbose]
+
+NetVoice 1.5.0 always encrypts: control over TLS, voice with AES-256-GCM. There is no plaintext mode.
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import datetime as dt
 import logging
 import sys
 from pathlib import Path
@@ -23,9 +27,15 @@ from netvoice.hub import HubConfig  # noqa: E402
 from netvoice.protocol import TCP_PORT, UDP_PORT  # noqa: E402
 from netvoice.server import NetVoiceServer, ServerConfig  # noqa: E402
 
+log = logging.getLogger("netvoice.main")
+
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="netvoice-server", description="NetVoice offline walkie-talkie relay server")
+    parser.add_argument("--tls-cert", type=Path, required=True,
+                        help="server certificate (PEM) issued by the NetVoice Communication CA")
+    parser.add_argument("--tls-key", type=Path, required=True,
+                        help="server private key (PEM, unencrypted, readable only by the server account)")
     parser.add_argument("--host", default="0.0.0.0", help="IPv4 address to bind (default: all interfaces)")
     parser.add_argument("--tcp-port", type=int, default=TCP_PORT, help=f"control port (default {TCP_PORT})")
     parser.add_argument("--udp-port", type=int, default=UDP_PORT, help=f"voice port (default {UDP_PORT})")
@@ -51,7 +61,26 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return args
 
 
-def build_config(args: argparse.Namespace) -> ServerConfig:
+def load_tls(args: argparse.Namespace, now: dt.datetime | None = None):
+    """Check the certificate and key, then build the TLS context. Raises CertificateProblem or OSError."""
+    from netvoice.security import (EXPIRY_WARNING, CertificateProblem, certificate_covers, check_key_permissions,
+                                   inspect_certificate, server_context)
+
+    now = now or dt.datetime.now(dt.timezone.utc)
+    info = inspect_certificate(args.tls_cert, now)
+    check_key_permissions(args.tls_key)
+    context = server_context(args.tls_cert, args.tls_key)
+    if not certificate_covers(info, args.host):
+        raise CertificateProblem(f"the certificate does not name the bound address {args.host}")
+    messages = [f"TLS certificate for {', '.join(info.ip_addresses)}; issuer {info.issuer}; "
+                f"valid until {info.not_after:%Y-%m-%d} UTC; SHA-256 {info.sha256}"]
+    if info.expires_within(EXPIRY_WARNING, now):
+        messages.append(f"WARNING: the TLS certificate expires on {info.not_after:%Y-%m-%d %H:%M} UTC. "
+                        "Issue a new certificate before then (DEPLOYMENT.md).")
+    return context, info, messages
+
+
+def build_config(args: argparse.Namespace, tls=None) -> ServerConfig:
     hub = HubConfig(
         groups=args.group_names,
         floor_scope=args.floor,
@@ -60,7 +89,7 @@ def build_config(args: argparse.Namespace) -> ServerConfig:
         udp_port=args.udp_port,
     )
     return ServerConfig(host=args.host, tcp_port=args.tcp_port, udp_port=args.udp_port, hub=hub,
-                        stats_interval_s=args.stats_interval)
+                        stats_interval_s=args.stats_interval, tls=tls)
 
 
 ADDRESS_POLL_SECONDS = 2
@@ -105,12 +134,14 @@ async def watch_addresses(bound_host: str) -> None:
         await asyncio.sleep(ADDRESS_POLL_SECONDS)
 
 
-async def serve(config: ServerConfig) -> None:
+async def serve(config: ServerConfig, tls_messages: tuple[str, ...] = ()) -> None:
     server = NetVoiceServer(config)
     await server.start()
     groups = ", ".join(f"{i}={n}" for i, n in enumerate(config.hub.groups, start=1)) if config.hub else ""
-    print(f"NetVoice server {__version__} ready: TCP {server.tcp_port}, UDP {server.udp_port}, "
-          f"floor={server.hub.config.floor_scope}, groups: {groups}", flush=True)
+    print(f"NetVoice server {__version__} ready: TCP {server.tcp_port} (TLS), UDP {server.udp_port} "
+          f"(AES-256-GCM), floor={server.hub.config.floor_scope}, groups: {groups}", flush=True)
+    for line in tls_messages:
+        print(line, flush=True)
     print("Press Ctrl+C to stop.", flush=True)
     try:
         await watch_addresses(server.bound_host)
@@ -125,8 +156,15 @@ def main(argv: list[str] | None = None) -> int:
         level=logging.DEBUG if args.verbose else logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    from netvoice.security import CertificateProblem
+
     try:
-        asyncio.run(serve(build_config(args)))
+        tls, _, tls_messages = load_tls(args)
+    except (CertificateProblem, OSError) as exc:
+        print(f"NetVoice server cannot use its TLS certificate: {exc}", file=sys.stderr, flush=True)
+        return 1
+    try:
+        asyncio.run(serve(build_config(args, tls), tuple(tls_messages)))
     except KeyboardInterrupt:
         print("NetVoice server stopped.", flush=True)
     except OSError as exc:

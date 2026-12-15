@@ -2,6 +2,32 @@
 
 Evidence labels: **[auto]** automated/simulated clients, **[emulator]** Android virtual device, **[1-phone]** one physical phone, **[N-phone]** several physical phones, **[owner]** owner-supplied, **[agent]** checked by the agent on this laptop.
 
+## NetVoice 1.5.0 server-side encryption tests (ENC-03, 04, 06–09, 15; 2026-12-15)
+
+**[auto]** Windows 11, Python 3.13.7 (OpenSSL 3.0.16) in the repository's `.venv` with `server/requirements.txt` installed by `python -m pip install --require-hashes -r server/requirements.txt` (cryptography 51.0.1, cffi 2.1.1, pycparser 3.12). Every certificate and key is disposable and generated at test time (`server/tests/support.py`). The server runs on 127.0.0.1 with ephemeral ports; the clients are simulated, not phones. These results cover the server and the simulator only: the Android app does not yet speak protocol 2.
+
+| Suite | Command (repository root) | Result |
+|---|---|---|
+| Whole server suite | `.venv\Scripts\python -m unittest discover -s server/tests` | **138 tests OK** (17.7 s): hub 57, protocol and voice crypto 22, integration over TLS 16, startup 13, security 22, certificate tooling 8 |
+| Security suite | `… -p test_security.py` (three consecutive runs) | **22 OK** each time |
+| Release tooling, QR and website | `.venv\Scripts\python -m unittest discover -s release/tools/tests` | **40 OK** (unchanged by this work) |
+
+What the security suite demonstrates (each a specific attack rejected, not proof that the system is secure):
+- **TLS:** TLS 1.3 by default; TLS 1.2 only with ECDHE-ECDSA AEAD suites; no compression and no TLS 1.3 tickets. TLS 1.0–1.1 and CBC-only TLS 1.2 clients are refused.
+- **Server identity:** clients reject a server whose certificate comes from another CA, names another IP address, has expired, is not yet valid, or lacks serverAuth. Each rejection happens before any message is sent. A client trusting another CA, or the operating-system store, rejects the real server.
+- **Plaintext:** a protocol-1 hello receives only the plaintext `unsupported_protocol` notice. HTTP and other non-TLS input is closed. Protocol 1 and 3 inside TLS are refused.
+- **TLS records:** a modified, replayed or cross-connection record ends the connection.
+- **UDP forgeries:** modified ciphertext, tag, packet number or key id, and the wrong key, all fail authentication without consuming the genuine packet number. Unknown key ids and bad version, magic, type or length are dropped. Replays, duplicates and packets older than the 128-packet window are dropped, while reordering is accepted.
+- **Endpoint ownership and sessions:** an observed REGISTER cannot move an endpoint, and a forged one is rejected. Cross-session, wrong-sender and non-speaker audio is dropped.
+- **Keys across connections:** keys are unique per connection. Reconnection replaces keys, invalidates the old ones and requires a new registration. A closed session's keys are rejected.
+- **Rekeying:** 50 frames cross several key epochs without loss. Retired keys expire after the grace period. A peer that never rekeys is disconnected (downlink) or cut off (uplink) at the key limit.
+- **Robustness:** 1,500 malformed datagrams leave the server working with no error logged. Unfinished handshakes are bounded and expire. 32 concurrent TLS clients all connect. Three simultaneous sessions stay isolated.
+- **Secrets:** no session token, voice key or IV appears in DEBUG logs.
+
+TLS 1.2 session resumption: Python's `ssl` server keeps OpenSSL's in-memory session-ID cache (it cannot be disabled), so a TLS 1.2 client may resume within the cache lifetime; TLS 1.3 never resumes because no tickets are issued. Resumed connections still receive fresh voice keys and session tokens (tested).
+
+Background Listening regression (required Task 2 gate BLR): investigation and evidence by the parallel session in `BACKGROUND_LISTENING_INVESTIGATION.md` (added by that session); status in `ENCRYPTION_TRACKER.md`.
+
 ## NetVoice 1.5.0 Task 2 baseline (ENC-01, 2026-12-15)
 
 Repository `C:/Users/ronal/Documents/NetVoice`, branch `main` at `478c0c1`, clean working tree, identical to `origin/main` and to the published tag `v1.4.0` (`git ls-remote origin`). Windows 11, Python 3.13.7 (`ssl`: OpenSSL 3.0.16, TLS 1.3 available, no keying-material exporter), pyca/cryptography not installed, TShark/dumpcap with the Npcap loopback adapter. Task status: `ENCRYPTION_TRACKER.md`.

@@ -4,7 +4,7 @@ from typing import Any
 
 import support
 from netvoice.hub import ReplayWindow, TokenBucket
-from netvoice.protocol import PT_AUDIO, PT_REGISTER, PT_REGISTER_ACK, decode_packet, encode_packet
+from netvoice.protocol import PT_AUDIO, PT_REGISTER, PT_REGISTER_ACK, decode_audio_inner, encode_header
 
 HubHarness = support.HubHarness
 
@@ -25,9 +25,11 @@ class RegistryTests(unittest.TestCase):
         self.assertNotEqual(a.id, b.id)
         welcome = self.h.last(a, "welcome")
         self.assertEqual(welcome["client_id"], a.id)
-        self.assertEqual(welcome["protocol"], 1)
+        self.assertEqual(welcome["protocol"], 2)
         self.assertEqual(welcome["udp_port"], 6001)
-        self.assertEqual(len(welcome["udp_token"]), 16)
+        self.assertNotIn("udp_token", welcome)  # replaced by authenticated voice keys
+        self.assertEqual(welcome["voice"]["cipher"], "AES-256-GCM")
+        self.assertEqual(welcome["voice"]["epoch"], 0)
         self.assertEqual(len(welcome["session_token"]), 32)
         self.assertEqual(welcome["floor_scope"], "session")
         self.assertEqual(welcome["audio"]["frame_bytes"], 640)
@@ -39,10 +41,11 @@ class RegistryTests(unittest.TestCase):
         self.h.connect("Ana", udp=False)
         cases = [
             ({"type": "ping", "t": 1}, "hello_required"),
-            ({"protocol": 2, "username": "X"}, "unsupported_protocol"),
-            ({"protocol": 1, "username": "bad/name"}, "invalid_username"),
-            ({"protocol": 1, "username": " ana "}, "username_taken"),
-            ({"protocol": 1, "username": "ANA", "resume_token": "0" * 32}, "username_taken"),
+            ({"protocol": 1, "username": "X"}, "unsupported_protocol"),
+            ({"protocol": 3, "username": "X"}, "unsupported_protocol"),
+            ({"protocol": 2, "username": "bad/name"}, "invalid_username"),
+            ({"protocol": 2, "username": " ana "}, "username_taken"),
+            ({"protocol": 2, "username": "ANA", "resume_token": "0" * 32}, "username_taken"),
         ]
         for message, code in cases:
             with self.subTest(code):
@@ -57,7 +60,7 @@ class RegistryTests(unittest.TestCase):
         h = HubHarness(max_clients=2)
         h.connect("A", udp=False)
         h.connect("B", udp=False)
-        client, error = h.hub.hello(object(), support.body(type="hello", protocol=1, username="C"))
+        client, error = h.hub.hello(object(), support.body(type="hello", protocol=2, username="C"))
         self.assertEqual(error["code"], "server_full")
 
     def test_resume_token_replaces_stale_connection(self) -> None:
@@ -75,7 +78,7 @@ class RegistryTests(unittest.TestCase):
         a = self.h.connect("Ana", udp=False)
         self.h.frame(a, type="ping", t=77)
         self.assertEqual(self.h.last(a, "pong"), {"type": "pong", "t": 77})
-        self.h.frame(a, type="hello", protocol=1, username="Ana")
+        self.h.frame(a, type="hello", protocol=2, username="Ana")
         self.assertEqual(self.h.last(a, "error")["code"], "already_registered")
 
     def test_invalid_messages_nonfatal_until_limit(self) -> None:
@@ -139,28 +142,46 @@ class UdpTests(unittest.TestCase):
 
     def test_register_ack_and_endpoint_update(self) -> None:
         d = self.h.connect("Dee", udp=False)
-        self.h.hub.datagram(encode_packet(PT_REGISTER, d.id, sequence=9, payload=d.udp_token), ("1.2.3.4", 5555))
+        register = self.h.sealed_register(d)
+        self.h.hub.datagram(register, ("1.2.3.4", 5555))
         self.assertEqual(d.udp_addr, ("1.2.3.4", 5555))
-        ack = decode_packet(self.h.datagrams[-1][0])
-        self.assertEqual((ack.type, ack.client_id, ack.sequence), (PT_REGISTER_ACK, d.id, 9))
         self.assertEqual(self.h.datagrams[-1][1], ("1.2.3.4", 5555))
-        self.h.hub.datagram(encode_packet(PT_REGISTER, d.id, payload=d.udp_token), ("1.2.3.4", 6666))
+        ack_type, inner = self.h.keys[d.id].open(self.h.datagrams[-1][0])
+        self.assertEqual(ack_type, PT_REGISTER_ACK)
+        self.assertEqual(int.from_bytes(inner, "big"), int.from_bytes(register[8:16], "big"))  # echoes the REGISTER
+        self.h.hub.datagram(self.h.sealed_register(d), ("1.2.3.4", 6666))  # NAT rebinding: fresh, authenticated
         self.assertEqual(d.udp_addr, ("1.2.3.4", 6666))
 
-    def test_register_rejected_with_wrong_token_or_unknown_client(self) -> None:
+    def test_register_rejected_without_the_clients_key(self) -> None:
         d = self.h.connect("Dee", udp=False)
         self.h.clear()
-        self.h.hub.datagram(encode_packet(PT_REGISTER, d.id, payload=bytes(8)), ("1.2.3.4", 1))
-        self.h.hub.datagram(encode_packet(PT_REGISTER, 999, payload=d.udp_token), ("1.2.3.4", 1))
+        genuine = self.h.sealed_register(d)
+        forged_tag = genuine[:-1] + bytes([genuine[-1] ^ 1])
+        unknown_key = encode_header(PT_REGISTER, 0x0BADF00D, 0) + bytes(16)
+        replay_target = self.h.sealed_register(d)
+        self.h.hub.datagram(forged_tag, ("1.2.3.4", 1))
+        self.h.hub.datagram(unknown_key, ("1.2.3.4", 1))
         self.assertIsNone(d.udp_addr)
-        self.assertEqual(self.h.datagrams, [])
-        self.assertEqual(self.h.hub.stats["udp_register_rejected"], 2)
+        self.h.hub.datagram(replay_target, ("1.2.3.4", 2))
+        self.assertEqual(d.udp_addr, ("1.2.3.4", 2))
+        self.h.hub.datagram(replay_target, ("6.6.6.6", 9))  # a captured REGISTER replayed from elsewhere
+        self.assertEqual(d.udp_addr, ("1.2.3.4", 2))
+        self.assertEqual(len(self.h.datagrams), 1)  # one REGISTER_ACK, for the genuine registration only
+        stats = self.h.hub.stats
+        self.assertEqual((stats["udp_auth_failed"], stats["udp_unknown_key"], stats["udp_replay"]), (1, 1, 1))
 
-    def test_audio_forwarded_unchanged_to_other_members_only(self) -> None:
-        packet = encode_packet(PT_AUDIO, self.a.id, 1, self.burst, 0, bytes(range(256)) * 2 + bytes(128))
-        self.h.hub.datagram(packet, self.a.udp_addr)
+    def test_audio_forwarded_to_other_members_only_with_their_own_keys(self) -> None:
+        pcm = bytes(range(256)) * 2 + bytes(128)
+        sealed = self.h.sealed_audio(self.a, 1, self.burst, 0, pcm)
+        self.h.hub.datagram(sealed, self.a.udp_addr)
         self.assertCountEqual(self.h.audio_recipients(), [self.b.udp_addr, self.c.udp_addr])
-        self.assertTrue(all(data == packet for data, _ in self.h.datagrams))
+        copies = [data for data, _ in self.h.datagrams]
+        self.assertNotIn(sealed, copies)  # re-encrypted per listener, never forwarded as received
+        self.assertNotEqual(copies[0][16:], copies[1][16:])
+        for listener in (self.b, self.c):
+            [packet] = self.h.received_audio(listener)
+            self.assertEqual((packet.client_id, packet.session_id, packet.burst_id, packet.sequence, packet.payload),
+                             (self.a.id, 1, self.burst, 0, pcm))
 
     def test_rejections(self) -> None:
         a = self.a
@@ -169,8 +190,11 @@ class UdpTests(unittest.TestCase):
             (lambda: self.h.audio(self.b, 1, self.burst, 1), "audio_drop_not_speaker"),
             (lambda: self.h.audio(a, 2, self.burst, 1), "audio_drop_wrong_session"),
             (lambda: self.h.audio(a, 1, self.burst + 1, 1), "audio_drop_stale_burst"),
-            (lambda: self.h.hub.datagram(b"NV\x01\x03garbage", a.udp_addr), "udp_invalid_truncated"),
-            (lambda: self.h.hub.datagram(encode_packet(PT_REGISTER_ACK, a.id), a.udp_addr), "udp_unexpected_type"),
+            (lambda: self.h.hub.datagram(b"NV\x02\x03garbage", a.udp_addr), "udp_invalid_truncated"),
+            (lambda: self.h.hub.datagram(encode_header(PT_REGISTER_ACK, 1, 0) + bytes(24), a.udp_addr),
+             "udp_unexpected_type"),
+            (lambda: self.h.hub.datagram(self.h.sealed_audio(a, 1, self.burst, 1, speaker_id=self.b.id), a.udp_addr),
+             "audio_drop_wrong_sender"),
         ]
         for action, stat in cases:
             with self.subTest(stat):

@@ -12,6 +12,8 @@ Requirements: Android 8.0 or newer. Downloading needs internet once; talking doe
 
 **If you have NetVoice 1.3.0 or older:** Android cannot update it to 1.4.0 directly. Write down your username and the server IP address, **uninstall NetVoice**, then install it from the website. You only need to do this once; later versions update in place and keep your settings.
 
+After reinstalling from 1.3.0, turn **Background Listening** on again; the uninstall resets it to off.
+
 ## Before you start
 
 - Connect to the Wi-Fi that can reach the NetVoice laptop. A permitted route can also reach a server on another local network.

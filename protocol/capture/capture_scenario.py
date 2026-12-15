@@ -1,13 +1,20 @@
-"""Loopback-only NetVoice capture scenario (ENC-13 before-and-after evidence).
+r"""Loopback-only NetVoice capture scenario (ENC-13 before-and-after evidence).
 
 Usage:
-    python protocol/capture/capture_scenario.py REPO OUT.pcapng SERVER.log [extra server args...]
+    python protocol/capture/capture_scenario.py REPO OUT.pcapng SERVER.log [--ca CA.pem] [-- server args...]
+
+Protocol 1 (baseline, server 1.3.0 checkout): no --ca and no server arguments.
+Protocol 2 (1.5.0): run with the server's virtual-environment Python, pass the development CA with --ca and
+the matching certificate after "--", for example
+    .venv\Scripts\python protocol\capture\capture_scenario.py . after.pcapng server.log
+        --ca .netvoice-dev\dev-ca.pem -- --tls-cert .netvoice-dev\server.pem --tls-key .netvoice-dev\server.key
 
 Binds the server to 127.0.0.1 only and captures only TCP 6000 / UDP 6001 on the Npcap loopback
 adapter, so no other network traffic is recorded. Simulated clients: two group listeners, one group
 speaker (2 s, 440 Hz tone) and an invitation-based private call with a 1 s burst.
 Packet captures are kept out of Git (.gitignore); record their SHA-256 in TEST_REPORT.md instead.
 """
+import argparse
 import os
 import socket
 import subprocess
@@ -15,10 +22,15 @@ import sys
 import time
 from pathlib import Path
 
-repo = Path(sys.argv[1])
-out = Path(sys.argv[2])
-server_log = Path(sys.argv[3])
-extra = sys.argv[4:]
+parser = argparse.ArgumentParser()
+parser.add_argument("repo", type=Path)
+parser.add_argument("out", type=Path)
+parser.add_argument("server_log", type=Path)
+parser.add_argument("--ca", help="CA certificate for the simulated clients (protocol 2)")
+parser.add_argument("server_args", nargs=argparse.REMAINDER)
+options = parser.parse_args()
+repo, out, server_log = options.repo, options.out, options.server_log
+extra = [a for a in options.server_args if a != "--"]
 TSHARK = r"C:\Program Files\Wireshark\tshark.exe"
 PY = sys.executable
 
@@ -38,7 +50,8 @@ SIM_ENV = {**os.environ, "PYTHONIOENCODING": "utf-8"}  # session names contain "
 
 
 def sim(*args: str) -> subprocess.Popen:
-    return subprocess.Popen([PY, str(repo / "server" / "sim_client.py"), "--server", "127.0.0.1", *args],
+    trust = ["--ca", options.ca] if options.ca else []
+    return subprocess.Popen([PY, str(repo / "server" / "sim_client.py"), "--server", "127.0.0.1", *trust, *args],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                             env=SIM_ENV)
 

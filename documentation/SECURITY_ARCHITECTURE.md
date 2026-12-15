@@ -1,6 +1,6 @@
 # NetVoice 1.5.0 communication security architecture (ENC-02)
 
-**Status: proposal, awaiting owner approval (2026-12-15).** Nothing in sections 6–9 is implemented. Decisions that change the protocol, the trust model or the approved technologies are listed in section 10 and are not final until the owner approves them. After approval this document becomes the normative security design, and `protocol/README.md` gains the protocol-2 wire format.
+**Status: approved by the owner on 2026-12-15** (decisions D1–D5 in section 10, as proposed). This is the normative security design; `protocol/README.md` holds the protocol-2 wire format. Implementation status is tracked in `ENCRYPTION_TRACKER.md`.
 
 ## 1. Current state (verified at `478c0c1`)
 
@@ -118,7 +118,7 @@ A TLS keying-material exporter (RFC 5705/8446 §7.5) would derive UDP keys witho
 ### 6.1 Control channel
 
 1. The phone opens TCP to `server:6000` on the selected Wi-Fi network (unchanged socket binding) and immediately starts TLS. The app sends **nothing** before the handshake and identity checks succeed.
-2. TLS parameters: TLS 1.3 preferred; TLS 1.2 only with ECDHE key exchange and AES-GCM or ChaCha20-Poly1305 suites; no compression, renegotiation, session tickets or 0-RTT. Handshake timeout 10 s; the server limits concurrent unfinished handshakes (existing pending-connection cap).
+2. TLS parameters: TLS 1.3 preferred; TLS 1.2 only with ECDHE key exchange and AES-GCM or ChaCha20-Poly1305 suites; no compression, renegotiation, session tickets or 0-RTT. Handshake timeout 10 s; the server limits concurrent unfinished handshakes (existing pending-connection cap). *Implementation note (2026-12-15):* TLS 1.3 connections therefore always run a full ECDHE handshake. Python's `ssl` module keeps OpenSSL's in-memory TLS 1.2 session-ID cache and offers no switch to disable it, so a TLS 1.2 client (Android 8–9) may resume a session it established earlier with the same server process. A resumed session reuses the master secret of that earlier, fully authenticated ECDHE handshake (standard TLS 1.2 behaviour); every connection still receives fresh voice keys and a fresh session token (tested in `test_security.py`).
 3. Identity check: standard PKIX validation against a trust store that contains **only** the NetVoice Communication CA (validity period, signature, CA constraints, serverAuth extended key usage), and the TLS endpoint identity check for the typed IPv4 address against the certificate's iPAddress subjectAltName entries (RFC 9525). Any failure aborts the connection; the user cannot override it.
 4. Inside TLS the existing framing and validation are unchanged (4-byte length, client frames ≤ 8 192 bytes, server frames ≤ 65 536 bytes, invalid-message limits, rate limits). `hello.protocol` becomes **2**; the server rejects other values with `unsupported_protocol`.
 5. `welcome` (protocol 2) no longer contains `udp_token`. It adds `voice` with the cipher name, the uplink and downlink key ids, 32-byte keys and 12-byte IVs (base64), and a key epoch. `session_token` is unchanged but now travels only inside TLS.
@@ -222,15 +222,15 @@ TCP 6000 and UDP 6001 are unchanged in both plans.
 - **Clock dependence.** A phone whose date is far outside the certificate's validity cannot connect until its clock is corrected.
 - **Availability.** Flooding and Wi-Fi jamming can still disrupt service; the server only bounds its own resource use.
 
-## 10. Decisions requiring owner approval
+## 10. Owner decisions (approved 2026-12-15)
 
-| ID | Decision | Proposal |
+| ID | Decision | Approved choice |
 |---|---|---|
 | D1 | Architecture | TLS on TCP 6000 plus AES-256-GCM UDP datagrams keyed through TLS; transport (hop-by-hop) encryption, server can decrypt; protocol version 2; no end-to-end claim |
 | D2 | Minimum TLS version and Android support | TLS 1.3 preferred, TLS 1.2 (ECDHE + AEAD only) accepted so Android 8–9 keep working (minSdk stays 26). Alternative: TLS 1.3 only with minSdk 29 |
 | D3 | Server dependency | Add pinned, hash-checked `cryptography` to the server, simulator, CI and the container; amend "Python standard-library server" |
 | D4 | Trust model | Private NetVoice Communication CA held offline by the owner, compiled into the app; server certificates bound to IP addresses |
-| D5 | Migration | M1 coordinated cutover (recommended) or M2 time-boxed transition mode |
+| D5 | Migration | M1 coordinated cutover. M2 (transition mode) was not chosen and is not implemented |
 
 ## 11. Tracker reconciliation
 

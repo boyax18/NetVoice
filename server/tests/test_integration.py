@@ -1,4 +1,7 @@
-"""Real-socket tests: a NetVoiceServer on 127.0.0.1 driven by simulated clients. Evidence label: [auto]."""
+"""Real-socket tests: a NetVoiceServer on 127.0.0.1 driven by simulated clients. Evidence label: [auto].
+
+Every connection is TLS (protocol 2) verified against a disposable test CA, and every datagram is AES-256-GCM.
+"""
 
 import socket
 import struct
@@ -6,7 +9,7 @@ import time
 import unittest
 
 import support
-from netvoice.protocol import encode_frame
+from netvoice.protocol import PROTOCOL_VERSION, PT_AUDIO, encode_audio_inner, encode_frame
 from netvoice.simclient import SimClient, tone_frames
 
 
@@ -23,7 +26,7 @@ class IntegrationTests(unittest.TestCase):
 
     def client(self, name: str | None = None, udp: bool = True,
                *, source_host: str | None = None) -> SimClient:
-        c = SimClient("127.0.0.1", self.server.tcp_port, source_host=source_host)
+        c = self.server.client(source_host=source_host)
         self.clients.append(c)
         if name is not None:
             reply = c.hello(name)
@@ -35,12 +38,13 @@ class IntegrationTests(unittest.TestCase):
     # NET-01 ---------------------------------------------------------------
     def test_handshake_partial_writes_and_roster(self) -> None:
         a = self.client()
-        frame = encode_frame({"type": "hello", "protocol": 1, "username": "Ana"})
-        for byte in frame:  # one byte per TCP write
+        frame = encode_frame({"type": "hello", "protocol": PROTOCOL_VERSION, "username": "Ana"})
+        for byte in frame:  # one byte per TLS record, each in its own TCP write
             a.send_raw(bytes([byte]))
             time.sleep(0.002)
         welcome = a.expect("welcome")
         self.assertEqual(welcome["udp_port"], self.server.server.udp_port)
+        self.assertEqual(welcome["protocol"], PROTOCOL_VERSION)
         a.welcome = welcome
         b = self.client("Ben", udp=False)
         roster = a.latest("roster")
@@ -89,7 +93,7 @@ class IntegrationTests(unittest.TestCase):
         a.join(1)
         b.join(1)
         self.assertEqual(a.request_talk(1)["type"], "talk_granted")
-        a.sock.shutdown(socket.SHUT_RDWR)
+        a.sock.shutdown(socket.SHUT_RDWR)  # no TLS close_notify, no bye: the network just goes away
         a.sock.close()
         deadline = time.monotonic() + 3
         while time.monotonic() < deadline:
@@ -116,7 +120,7 @@ class IntegrationTests(unittest.TestCase):
             packet = client.recv_audio()
             self.assertIsNotNone(packet)
             self.assertEqual(packet.client_id, a.client_id)
-        self.assertEqual(self.server.stats["audio_drop_unregistered"], 1)
+        self.assertEqual(self.server.stats["audio_drop_wrong_sender"], 1)  # Ben's key cannot speak for Ana
 
     def test_distinct_ipv4_sources_exchange_group_audio(self) -> None:
         with socket.socket() as probe:
@@ -292,19 +296,31 @@ class IntegrationTests(unittest.TestCase):
         a.join(1)
         b.join(1)
         burst = a.request_talk(1)["burst_id"]
+        # Ana's key id and packet numbers are visible on the network; her key is not.
+        genuine = a.seal(PT_AUDIO, encode_audio_inner(a.client_id, 1, burst, 0, bytes(640)))
+        forged = bytearray(genuine)
+        forged[-1] ^= 0x01
         spoofer = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
-            from netvoice.protocol import encode_packet
-            spoofer.sendto(encode_packet(3, a.client_id, 1, burst, 0, bytes(640)), a.udp_address)
+            spoofer.sendto(bytes(forged), a.udp_address)  # guessed tag
             spoofer.sendto(b"\x00" * 30, a.udp_address)
             spoofer.sendto(b"NV" + b"\x00" * 2000, a.udp_address)
+            spoofer.sendto(genuine, a.udp_address)  # an intercepted datagram re-sent from another address
         finally:
             spoofer.close()
+        a.sendto(genuine)  # the original arrives late: already seen
+        b.send_audio(1, burst, 1, client_id=a.client_id)  # Ben's own key, Ana's identity
         self.assertIsNone(b.recv_audio(0.3))
         stats = self.server.stats
-        self.assertEqual(stats.get("audio_drop_unregistered"), 1)
+        self.assertEqual(stats.get("udp_auth_failed"), 1)
         self.assertEqual(stats.get("udp_invalid_bad_magic"), 1)
-        self.assertGreaterEqual(stats.get("udp_invalid_bad_version", 0) + stats.get("udp_invalid_bad_length", 0), 1)
+        self.assertEqual(stats.get("udp_invalid_bad_version"), 1)
+        self.assertEqual(stats.get("audio_drop_unregistered"), 1)
+        self.assertEqual(stats.get("udp_replay"), 1)
+        self.assertEqual(stats.get("audio_drop_wrong_sender"), 1)
+        self.assertNotIn("audio_forwarded", stats)
+        a.send_audio(1, burst, 2)
+        self.assertEqual(b.recv_audio().sequence, 2)
 
     def test_server_shutdown_sends_bye(self) -> None:
         a = self.client("Ana", udp=False)

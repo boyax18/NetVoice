@@ -1,25 +1,39 @@
 import asyncio
 import contextlib
+import datetime as dt
 import inspect
 import io
+import ssl
 import unittest
 from ipaddress import IPv4Address
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import support  # noqa: F401
+import support
 
 from netvoice import protocol
 from netvoice.adapters import AdapterAddress, _windows_snapshot
 from netvoice.hub import HubConfig
-from netvoice.server import ServerConfig
+from netvoice.security import CertificateProblem, check_key_permissions
+from netvoice.server import NetVoiceServer, ServerConfig
 from netvoice.simclient import SimClient
-from server.main import build_config, connection_addresses, parse_args, watch_addresses
+from server.main import build_config, connection_addresses, load_tls, main, parse_args, watch_addresses
+
+PKI = support.PKI
+
+
+def tls_args(pair=None) -> list[str]:
+    cert, key = pair or PKI.server
+    return ["--tls-cert", str(cert), "--tls-key", str(key)]
+
+
+def args(*extra: str, pair=None):
+    return parse_args(tls_args(pair) + list(extra))
 
 
 class MainTests(unittest.TestCase):
     def test_defaults(self) -> None:
-        config = build_config(parse_args([]))
+        config = build_config(args())
         self.assertEqual((config.host, config.tcp_port, config.udp_port), ("0.0.0.0", 6000, 6001))
         self.assertEqual(config.hub.udp_port, 6001)
         self.assertEqual(config.hub.groups, ("General", "Staff", "Trainees"))
@@ -27,13 +41,13 @@ class MainTests(unittest.TestCase):
         self.assertEqual(config.hub.max_talk_ms, 60000)
 
     def test_options(self) -> None:
-        config = build_config(parse_args(["--groups", " A , B ", "--floor", "global", "--max-talk-seconds", "30"]))
+        config = build_config(args("--groups", " A , B ", "--floor", "global", "--max-talk-seconds", "30"))
         self.assertEqual(config.hub.groups, ("A", "B"))
         self.assertEqual(config.hub.floor_scope, "global")
         self.assertEqual(config.hub.max_talk_ms, 30000)
 
     def test_port_options(self) -> None:
-        config = build_config(parse_args(["--tcp-port", "5000", "--udp-port", "5001"]))
+        config = build_config(args("--tcp-port", "5000", "--udp-port", "5001"))
         self.assertEqual((config.tcp_port, config.udp_port, config.hub.udp_port), (5000, 5001, 5001))
 
     def test_every_default_uses_the_protocol_ports(self) -> None:
@@ -46,7 +60,70 @@ class MainTests(unittest.TestCase):
         for argv in (["--groups", " , "], ["--groups", "A,a"], ["--max-talk-seconds", "1"], ["--floor", "x"]):
             with self.subTest(argv):
                 with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                    parse_args(tls_args() + argv)
+
+    # ENC-03 / ENC-04: the server cannot run without a usable certificate -----------------------
+    def test_certificate_and_key_are_required(self) -> None:
+        for argv in ([], ["--tls-cert", str(PKI.server[0])], ["--tls-key", str(PKI.server[1])]):
+            with self.subTest(argv):
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                     parse_args(argv)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            parse_args(tls_args() + ["--plaintext"])  # there is no such mode
+        with self.assertRaisesRegex(ValueError, "TLS"):
+            NetVoiceServer(ServerConfig())
+
+    def test_valid_certificate_builds_a_tls_context(self) -> None:
+        for host in ("0.0.0.0", "127.0.0.1"):
+            with self.subTest(host):
+                context, info, messages = load_tls(args("--host", host))
+                self.assertIsInstance(context, ssl.SSLContext)
+                self.assertEqual(context.minimum_version, ssl.TLSVersion.TLSv1_2)
+                self.assertEqual(info.ip_addresses, ("127.0.0.1",))
+                self.assertIn("127.0.0.1", messages[0])
+                self.assertIn(info.sha256, messages[0])
+                self.assertFalse(any("WARNING" in line for line in messages))
+                self.assertIs(build_config(args("--host", host), context).tls, context)
+
+    def test_expiry_warning_within_thirty_days(self) -> None:
+        _, info, _ = load_tls(args())
+        _, _, messages = load_tls(args(), now=info.not_after - dt.timedelta(days=10))
+        self.assertTrue(any(line.startswith("WARNING: the TLS certificate expires") for line in messages))
+
+    def test_unusable_certificates_refused(self) -> None:
+        mismatched = (PKI.server[0], PKI.wrong_ip[1])
+        cases = {
+            "expired": (PKI.expired, "127.0.0.1", "expired"),
+            "not yet valid": (PKI.not_yet_valid, "127.0.0.1", "not valid before"),
+            "client auth only": (PKI.client_auth_only, "127.0.0.1", "serverAuth"),
+            "other address": (PKI.wrong_ip, "127.0.0.1", "does not name the bound address"),
+            "key mismatch": (mismatched, "127.0.0.1", "cannot load"),
+            "not a certificate": ((PKI.server[1], PKI.server[1]), "127.0.0.1", "not a PEM certificate"),
+        }
+        for name, (pair, host, reason) in cases.items():
+            with self.subTest(name):
+                with self.assertRaisesRegex(CertificateProblem, reason):
+                    load_tls(args("--host", host, pair=pair))
+
+    def test_main_refuses_to_start_with_an_unusable_certificate(self) -> None:
+        for pair in (PKI.expired, (PKI.server[0], PKI.server[0].with_name("missing.key"))):
+            with self.subTest(str(pair[0].name)):
+                stderr = io.StringIO()
+                with contextlib.redirect_stderr(stderr), patch("server.main.asyncio.run") as run:
+                    self.assertEqual(main(tls_args(pair)), 1)
+                run.assert_not_called()
+                self.assertIn("cannot use its TLS certificate", stderr.getvalue())
+
+    def test_private_key_permissions_checked_on_posix(self) -> None:
+        with patch("netvoice.security.sys.platform", "linux"):
+            for mode, allowed in ((0o100600, True), (0o100400, True), (0o100640, False), (0o100604, False)):
+                with self.subTest(oct(mode)), patch("netvoice.security.os.stat",
+                                                    return_value=SimpleNamespace(st_mode=mode)):
+                    if allowed:
+                        check_key_permissions("server.key")
+                    else:
+                        with self.assertRaisesRegex(CertificateProblem, "chmod 600"):
+                            check_key_permissions("server.key")
 
     def test_windows_address_labels_use_type_and_hardware_flag(self) -> None:
         interfaces = [

@@ -1,5 +1,10 @@
 """Simulated NetVoice client for testing with phones (results are [auto]/simulated, not physical).
 
+Protocol 2 (NetVoice 1.5.0): the connection is TLS and the server must present a certificate issued by the
+NetVoice Communication CA that names the --server IP address. --ca defaults to the committed public CA
+certificate (release/trust/netvoice-comm-ca.pem); pass a development CA for local tests. Run it with the
+server's virtual environment (python -m pip install --require-hashes -r server/requirements.txt).
+
 Examples (repository root):
 
   # Join group 1 and record whatever a phone says for 30 s
@@ -18,6 +23,7 @@ Examples (repository root):
 from __future__ import annotations
 
 import argparse
+import ssl
 import statistics
 import sys
 import time
@@ -28,6 +34,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from netvoice.protocol import FRAME_BYTES, SAMPLE_RATE, TCP_PORT  # noqa: E402
 from netvoice.simclient import SimClient, frame_rms_dbfs, tone_frames  # noqa: E402
+
+DEFAULT_CA = Path(__file__).resolve().parents[1] / "release" / "trust" / "netvoice-comm-ca.pem"
 
 
 def wait_for_user(client: SimClient, name: str, timeout: float) -> int:
@@ -118,6 +126,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="NetVoice simulated client")
     parser.add_argument("--server", required=True, help="server IPv4 address")
     parser.add_argument("--tcp-port", type=int, default=TCP_PORT, help=f"server control port (default {TCP_PORT})")
+    parser.add_argument("--ca", type=Path, default=DEFAULT_CA,
+                        help="trusted NetVoice Communication CA certificate (PEM)")
     parser.add_argument("--name", default="Simulator")
     target = parser.add_mutually_exclusive_group()
     target.add_argument("--group", type=int, help="group session id to join")
@@ -132,7 +142,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--record", help="write received audio to this WAV file")
     args = parser.parse_args(argv)
 
-    client = SimClient(args.server, args.tcp_port, heartbeat_s=5.0)
+    if not args.ca.is_file():
+        print(f"CA certificate not found: {args.ca}. Pass --ca with the NetVoice Communication CA certificate.")
+        return 2
+    try:
+        client = SimClient(args.server, args.tcp_port, heartbeat_s=5.0, ca_file=args.ca)
+    except ssl.SSLCertVerificationError as exc:
+        print(f"server identity verification failed: {exc.verify_message}. Nothing was sent.")
+        return 1
+    except ssl.SSLError as exc:
+        print(f"secure connection could not be established ({exc.reason or exc}); "
+              "the server may be an older version without encryption. Nothing was sent.")
+        return 1
+    print(f"secure connection: {client.tls_version}, server identity verified for {args.server}")
     reply = client.hello(args.name)
     if reply["type"] != "welcome":
         print(f"rejected: {reply}")

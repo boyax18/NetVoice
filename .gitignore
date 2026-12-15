@@ -33,6 +33,8 @@ Thumbs.db
 *.priv
 keystore.properties
 signing.properties
+# Disposable development certificates (server/certificates.py dev --dir .netvoice-dev)
+.netvoice-dev/
 
 # Production-signed update-test builds are uploaded by the owner to the update-test prerelease; not committed.
 release/update-test/

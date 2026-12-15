@@ -2,21 +2,29 @@
 
 Simulated clients exercise the real server over real sockets, but they are NOT
 physical devices; results obtained with them are labelled [auto].
+
+Protocol 2: the control connection is TLS, verified against the NetVoice Communication CA with the
+server's IP address checked against the certificate; voice datagrams are sealed with the keys from
+``welcome`` (``voicecrypto``). There is no plaintext mode.
 """
 
 from __future__ import annotations
 
 import queue
 import socket
+import ssl
 import struct
 import threading
 import time
+from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from .protocol import (
+    ACK_INNER,
     FRAME_BYTES,
     MAX_CLIENT_FRAME,
     MAX_SERVER_FRAME,
+    PROTOCOL_VERSION,
     PT_AUDIO,
     PT_REGISTER,
     PT_REGISTER_ACK,
@@ -25,24 +33,51 @@ from .protocol import (
     FrameDecoder,
     Packet,
     PacketError,
-    decode_packet,
+    decode_audio_inner,
+    decode_header,
+    encode_audio_inner,
     encode_frame,
-    encode_packet,
     parse_body,
 )
+from .security import TLS12_CIPHERS
+from .voicecrypto import KeyMaterial, ReceiveKey, SendKey
 
 SILENCE = bytes(FRAME_BYTES)
 
 
+def client_context(ca_file: str | Path, maximum_version: ssl.TLSVersion | None = None) -> ssl.SSLContext:
+    """TLS client settings matching the Android app: only the NetVoice CA, IP identity check, TLS 1.2+."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)  # verify_mode=CERT_REQUIRED, check_hostname=True
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    if maximum_version is not None:
+        context.maximum_version = maximum_version
+    context.set_ciphers(TLS12_CIPHERS)
+    context.load_verify_locations(cafile=str(ca_file))
+    return context
+
+
 class SimClient:
     def __init__(self, host: str = "127.0.0.1", tcp_port: int = TCP_PORT, timeout: float = 5.0,
-                 heartbeat_s: float | None = None, *, source_host: str | None = None) -> None:
+                 heartbeat_s: float | None = None, *, source_host: str | None = None,
+                 ca_file: str | Path | None = None, context: ssl.SSLContext | None = None,
+                 server_hostname: str | None = None, session: ssl.SSLSession | None = None) -> None:
+        if context is None:
+            if ca_file is None:
+                raise ValueError("a CA file or TLS context is required (protocol 2 has no plaintext mode)")
+            context = client_context(ca_file)
         self.host = host
         self.source_host = source_host
-        self.sock = socket.create_connection((host, tcp_port), timeout=timeout,
-                                             source_address=(source_host, 0) if source_host else None)
+        raw = socket.create_connection((host, tcp_port), timeout=timeout,
+                                       source_address=(source_host, 0) if source_host else None)
+        raw.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        try:
+            # The server's IP address is the identity that its certificate must name.
+            self.sock = context.wrap_socket(raw, server_hostname=server_hostname or host, session=session)
+        except BaseException:
+            raw.close()
+            raise
         self.sock.settimeout(None)
-        self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        self.tls_version = self.sock.version()
         self._decoder = FrameDecoder(MAX_SERVER_FRAME)
         self._inbox: list[dict[str, Any]] = []
         self._cond = threading.Condition()
@@ -50,8 +85,13 @@ class SimClient:
         self.closed = threading.Event()
         self.welcome: dict[str, Any] | None = None
         self.udp: socket.socket | None = None
-        self._acks: queue.Queue[Packet] = queue.Queue()
+        self._acks: queue.Queue[int] = queue.Queue()  # acknowledged REGISTER packet numbers
         self.audio: queue.Queue[tuple[Packet, float]] = queue.Queue()
+        self._key_lock = threading.Lock()
+        self.up_key: SendKey | None = None
+        self.down_keys: dict[int, ReceiveKey] = {}  # current and recently replaced downlink keys
+        self.epoch = 0
+        self.udp_rejected = 0
         self._heartbeat_s = heartbeat_s
         threading.Thread(target=self._read_tcp, daemon=True).start()
 
@@ -64,6 +104,8 @@ class SimClient:
                     break
                 for body in self._decoder.feed(data):
                     message = parse_body(body)
+                    if message.get("type") == "voice_keys":
+                        self._rekey(message)
                     with self._cond:
                         self._inbox.append(message)
                         self._cond.notify_all()
@@ -113,7 +155,25 @@ class SimClient:
         with self._cond:
             return any(m["type"] == mtype for m in self._inbox)
 
-    def hello(self, username: str, resume_token: str | None = None, protocol: int = 1) -> dict[str, Any]:
+    def _install_keys(self, voice: dict[str, Any]) -> None:
+        up = KeyMaterial.parse(voice["up"])
+        down = KeyMaterial.parse(voice["down"])
+        with self._key_lock:
+            self.up_key = SendKey(up)
+            self.down_keys[down.key_id] = ReceiveKey(down)
+            while len(self.down_keys) > 2:  # keep the previous downlink key for in-flight datagrams
+                self.down_keys.pop(next(iter(self.down_keys)))
+            self.epoch = int(voice["epoch"])
+
+    def _rekey(self, message: dict[str, Any]) -> None:
+        self._install_keys(message["voice"])
+        try:
+            self.send({"type": "voice_keys_ack", "epoch": self.epoch})
+        except OSError:
+            pass
+
+    def hello(self, username: str, resume_token: str | None = None,
+              protocol: int = PROTOCOL_VERSION) -> dict[str, Any]:
         message: dict[str, Any] = {"type": "hello", "protocol": protocol, "username": username,
                                    "client": "netvoice-simclient"}
         if resume_token:
@@ -129,6 +189,7 @@ class SimClient:
             reply = self._inbox.pop(0)
         if reply["type"] == "welcome":
             self.welcome = reply
+            self._install_keys(reply["voice"])
             if self._heartbeat_s:
                 threading.Thread(target=self._heartbeat, daemon=True).start()
         return reply
@@ -155,15 +216,25 @@ class SimClient:
         assert self.udp is not None
         try:
             while True:
-                data, _ = self.udp.recvfrom(UDP_RECV_BUFFER)
+                data, source = self.udp.recvfrom(UDP_RECV_BUFFER)
+                arrived = time.monotonic()
                 try:
-                    packet = decode_packet(data)
+                    if source != self.udp_address:
+                        raise PacketError("wrong_source")
+                    header = decode_header(data)
+                    with self._key_lock:
+                        key = self.down_keys.get(header.key_id)
+                        if key is None:
+                            raise PacketError("unknown_key")
+                        inner = key.open(data, header.packet_number)
+                    if header.type == PT_REGISTER_ACK:
+                        self._acks.put(ACK_INNER.unpack(inner)[0])
+                    elif header.type == PT_AUDIO:
+                        self.audio.put((decode_audio_inner(inner), arrived))
+                    else:
+                        raise PacketError("bad_type")
                 except PacketError:
-                    continue
-                if packet.type == PT_REGISTER_ACK:
-                    self._acks.put(packet)
-                elif packet.type == PT_AUDIO:
-                    self.audio.put((packet, time.monotonic()))
+                    self.udp_rejected += 1
         except OSError:
             pass
 
@@ -176,27 +247,33 @@ class SimClient:
         assert self.udp is not None
         self.udp.sendto(data, self.udp_address)
 
+    def seal(self, ptype: int, inner: bytes) -> bytes:
+        with self._key_lock:
+            assert self.up_key is not None
+            return self.up_key.seal(ptype, inner)
+
     def register_udp(self, timeout: float = 2.0) -> bool:
         if self.udp is None:
             self.open_udp()
         assert self.welcome is not None
-        token = bytes.fromhex(self.welcome["udp_token"])
         deadline = time.monotonic() + timeout
-        seq = 0
+        first_number: int | None = None
         while time.monotonic() < deadline:
-            self.sendto(encode_packet(PT_REGISTER, self.client_id, sequence=seq, payload=token))
+            data = self.seal(PT_REGISTER, b"")
+            if first_number is None:
+                first_number = int.from_bytes(data[8:16], "big")
+            self.sendto(data)
             try:
-                ack = self._acks.get(timeout=0.3)
-                if ack.client_id == self.client_id:
+                if self._acks.get(timeout=0.3) >= first_number:  # an ACK for this attempt's REGISTERs
                     return True
             except queue.Empty:
-                seq += 1
+                pass
         return False
 
     def send_audio(self, session_id: int, burst_id: int, sequence: int, pcm: bytes = SILENCE,
                    client_id: int | None = None) -> None:
         cid = self.client_id if client_id is None else client_id
-        self.sendto(encode_packet(PT_AUDIO, cid, session_id, burst_id, sequence & 0xFFFF, pcm))
+        self.sendto(self.seal(PT_AUDIO, encode_audio_inner(cid, session_id, burst_id, sequence & 0xFFFF, pcm)))
 
     def recv_audio(self, timeout: float = 0.5) -> Packet | None:
         try:
