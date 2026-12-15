@@ -418,11 +418,30 @@ class ApkSigning:
     signers: list[str]
 
 
-def apk_signing(apk: Path) -> ApkSigning:
-    out = run([str(find_build_tools() / _executable("apksigner")), "verify", "--verbose", "--print-certs", str(apk)], env=public_env())
-    schemes = {m.group(1): m.group(2) == "true" for m in re.finditer(r"Verified using (v[\d.]+) scheme[^:]*: (true|false)", out)}
-    signers = [m.group(1).lower() for m in re.finditer(r"Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]{64})", out)]
+# Official APKs must verify with both schemes: v2 (whole-file signature, Android 7+) and v3 (adds signing-key
+# rotation, Android 9+). Gradle does not add v3 unless it is enabled explicitly (see DECISIONS.md, D-UPD-16).
+REQUIRED_SCHEMES = ("v2", "v3")
+
+
+def parse_apksigner(output: str) -> ApkSigning:
+    schemes = {m.group(1): m.group(2) == "true" for m in re.finditer(r"Verified using (v[\d.]+) scheme[^:]*: (true|false)", output)}
+    signers = [m.group(1).lower() for m in re.finditer(r"Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]{64})", output)]
     return ApkSigning(schemes, signers)
+
+
+def apk_signing(apk: Path, min_sdk: int | None = None) -> ApkSigning:
+    """Runs `apksigner verify`; min_sdk is only for test archives without a compiled AndroidManifest.xml."""
+    extra = ["--min-sdk-version", str(min_sdk)] if min_sdk else []
+    out = run([str(find_build_tools() / _executable("apksigner")), "verify", "--verbose", "--print-certs", *extra, str(apk)],
+              env=public_env())
+    return parse_apksigner(out)
+
+
+def require_signature_schemes(signing: ApkSigning, what: str = APK_NAME) -> None:
+    missing = [scheme for scheme in REQUIRED_SCHEMES if not signing.schemes.get(scheme)]
+    if missing:
+        found = ", ".join(f"{k}={'true' if v else 'false'}" for k, v in sorted(signing.schemes.items())) or "no scheme reported"
+        raise ReleaseError(f"{what} is not verified with APK Signature Scheme {' and '.join(missing)} ({found})")
 
 
 def apk_badging(apk: Path) -> dict[str, str]:
@@ -496,8 +515,7 @@ def verify_release_dir(directory: Path, channel: str, tag: str, trust: Trust | N
             raise ReleaseError("netvoice.apk is not signed by exactly the certificate named in version.json")
         if signing.signers[0] not in trust.certificates:
             raise ReleaseError("netvoice.apk signer is not a trusted certificate")
-        if not (signing.schemes.get("v2") and signing.schemes.get("v3")):
-            raise ReleaseError("netvoice.apk lacks a verified v2 and v3 signature")
+        require_signature_schemes(signing)
         passed.append(f"apksigner: v2+v3 verified, single signer {signing.signers[0]}")
         badging = apk_badging(apk)
         expected = {"package": PACKAGE, "version_code": str(metadata["version_code"]),

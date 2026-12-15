@@ -43,15 +43,20 @@ python release\tools\prepare_release.py check --plan release\plans\1.4.0.json
 python release\tools\prepare_release.py build --plan release\plans\1.4.0.json
 ```
 
-`check` needs no passwords. `build` asks, with hidden input, for the APK keystore password, the APK key password
-(Enter if it is the same) and the metadata keystore password. It then:
+`check` needs no passwords (`check --signing-selftest` also runs the signing self-test below). `build` first runs a
+**signing self-test**: it builds the release variant with a disposable key (random password, deleted afterwards)
+and stops unless the APK verifies with APK Signature Scheme **v2 and v3**. Only then does it ask, with hidden
+input, for the APK keystore password, the APK key password (Enter if it is the same) and the metadata keystore
+password. It then:
 
 1. Confirms the APK keystore holds the trusted certificate. On the **first** run it exports the metadata **public**
    key to `release/trust/metadata-public-keys.txt` and `release/trust/netvoice-metadata-public-key.pem`. These
-   two public files are compiled into the app and must be committed.
+   two public files are compiled into the app and must be committed. (Done on 2026-12-15: key id
+   `d1e4547f39862eef085a81d56639281cf7eff3c9d8594ba6a0cbeb9a35aa8b0c`; later runs only check it.)
 2. Runs the Python server tests, the release-tool tests and the Android JVM tests.
 3. For each target in the plan, builds with Gradle (`--no-daemon`; passwords go only to the Gradle and Java child
-   processes through their environment), checks the APK with `apksigner` (v2 + v3, single trusted signer) and
+   processes through their environment). Gradle itself refuses a release signing configuration without v2 and v3
+   and verifies the packaged APK with `apksig` (`verifyReleaseApkSignatures`). The tool then checks the APK with `apksigner` (v2 + v3, single trusted signer) and
    `aapt2` (package, versionCode, versionName, minSdk), writes and signs `version.json`, writes
    `RELEASE_NOTES.md` and `SHA256SUMS.txt`, re-verifies everything from disk, and scans the artifacts and the APK
    contents for the typed passwords and for any private-key material.
@@ -61,6 +66,11 @@ python release\tools\prepare_release.py build --plan release\plans\1.4.0.json
 | `test-1` | 1.4.0-test.1 | 9 | test / `update-test` | `release\update-test\1.4.0-test.1\` (ignored by Git) |
 | `test-2` | 1.4.0-test.2 | 10 | test / `update-test` | `release\update-test\1.4.0-test.2\` (ignored by Git) |
 | `stable` | 1.4.0 | 11 | stable / `v1.4.0` | `release\` (committed) |
+
+If a run stops after the passwords were entered (for example the 2026-12-15 run that found a v2-only APK), nothing
+is published or committed. An APK that fails its signing checks is never copied to a release folder; any folder
+left incomplete by a later failure is replaced by the next run. Fix the cause and run `build` again. The exported
+metadata public key is kept and reused.
 
 Each output folder also gets `release-report.txt` (local record; not a release asset). Re-check any folder without
 passwords at any time:

@@ -3,13 +3,15 @@
 
 Commands (run from the repository root):
 
-  python release/tools/prepare_release.py check  --plan release/plans/1.4.0.json
-      Validates the plan, trust anchors and tools. Needs no passwords.
+  python release/tools/prepare_release.py check  --plan release/plans/1.4.0.json [--signing-selftest]
+      Validates the plan, trust anchors and tools. Needs no passwords. --signing-selftest also builds the release
+      variant with a disposable key and requires APK Signature Scheme v2 and v3.
 
   python release/tools/prepare_release.py build  --plan release/plans/1.4.0.json [--only NAME]
-      Asks for the signing passwords in this terminal (not echoed), then for every target: runs the regression
-      tests once, builds the production-signed APK, verifies APK signing and metadata, writes netvoice.apk,
-      version.json, version.json.sig, SHA256SUMS.txt and RELEASE_NOTES.md, and re-verifies them from disk.
+      First runs the disposable-key signing self-test, then asks for the signing passwords in this terminal (not
+      echoed). For every target it runs the regression tests once, builds the production-signed APK, verifies APK
+      signing (v2 and v3, trusted signer) and metadata, writes netvoice.apk, version.json, version.json.sig,
+      SHA256SUMS.txt and RELEASE_NOTES.md, and re-verifies them from disk.
 
   python release/tools/prepare_release.py verify DIR --channel stable --tag v1.4.0
       Re-verifies prepared or downloaded artifacts with the public trust anchors only. Needs no passwords.
@@ -25,10 +27,12 @@ through their environment. They are never printed, logged, written to disk or pl
 from __future__ import annotations
 
 import argparse
+import base64
 import getpass
 import os
 import shutil
 import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -114,6 +118,51 @@ def establish_trust(apk_keystore: Path, alias: str, metadata_keystore: Path, met
     return trust
 
 
+def signing_self_test() -> list[str]:
+    """Builds the release variant with a disposable key and requires APK Signature Scheme v2 and v3.
+
+    Runs before any production password is requested, so a signing-configuration fault is found without the
+    owner's keys. The disposable keystore lives in a temporary folder and is deleted afterwards, together with the
+    APK it signed; its random password exists only in this process and its children's environment.
+    """
+    say("\n[self-test] Release signing with a disposable key (no production key or password is used)")
+    gradlew = rl.ANDROID_DIR / ("gradlew.bat" if os.name == "nt" else "gradlew")
+    keytool = rl.find_java().with_name("keytool.exe" if os.name == "nt" else "keytool")
+    built = rl.ANDROID_DIR / "app" / "build" / "outputs" / "apk" / "release" / "app-release.apk"
+    with tempfile.TemporaryDirectory(prefix="netvoice-selftest-") as tmp:
+        store = Path(tmp) / "disposable-selftest.jks"
+        disposable = base64.urlsafe_b64encode(os.urandom(24)).decode("ascii")
+        key_env = rl.public_env()
+        key_env["NETVOICE_SELFTEST_STOREPASS"] = disposable
+        rl.run([str(keytool), "-genkeypair", "-keyalg", "RSA", "-keysize", "3072", "-sigalg", "SHA384withRSA",
+                "-alias", "selftest", "-dname", "CN=NetVoice signing self-test (disposable)", "-validity", "1",
+                "-storetype", "JKS", "-keystore", str(store),
+                "-storepass:env", "NETVOICE_SELFTEST_STOREPASS", "-keypass:env", "NETVOICE_SELFTEST_STOREPASS"], env=key_env)
+        certificate = Path(tmp) / "disposable-selftest.der"
+        rl.run([str(keytool), "-exportcert", "-alias", "selftest", "-keystore", str(store), "-file", str(certificate),
+                "-storepass:env", "NETVOICE_SELFTEST_STOREPASS"], env=key_env)
+        expected = rl.sha256_file(certificate)
+        if expected in rl.load_trust().certificates:
+            raise rl.ReleaseError("the disposable self-test certificate must never be a trusted certificate")
+
+        build_env = rl.public_env()
+        build_env.update({"NETVOICE_KEYSTORE_FILE": str(store), "NETVOICE_KEY_ALIAS": "selftest",
+                          "NETVOICE_KEYSTORE_PASSWORD": disposable, "NETVOICE_KEY_PASSWORD": disposable})
+        say("  Building the release variant with the disposable key (about 1-2 minutes)...")
+        try:
+            rl.run([str(gradlew), "--no-daemon", "--console=plain", "clean", ":app:assembleRelease"],
+                   env=build_env, cwd=rl.ANDROID_DIR)
+            signing = rl.apk_signing(built)
+            rl.require_signature_schemes(signing, "the self-test release APK")
+            if signing.signers != [expected]:
+                raise rl.ReleaseError("the self-test release APK is not signed by exactly the disposable key")
+        finally:
+            built.unlink(missing_ok=True)  # never leave a disposable-signed APK where release builds are collected
+    line = "Release signing self-test: disposable-key build verified with APK Signature Scheme v2 and v3"
+    say(f"  ok  {line}")
+    return [line]
+
+
 def run_regression_tests() -> list[str]:
     env = rl.public_env()
     python = sys.executable
@@ -148,8 +197,7 @@ def build_target(target: rl.Target, trust: rl.Trust, keystore: Path, alias: str,
     signing = rl.apk_signing(built)
     if len(signing.signers) != 1 or signing.signers[0] not in trust.certificates:
         raise rl.ReleaseError("the built APK is not signed by exactly one trusted certificate")
-    if not (signing.schemes.get("v2") and signing.schemes.get("v3")):
-        raise rl.ReleaseError("the built APK lacks verified v2 and v3 signatures")
+    rl.require_signature_schemes(signing, "the built APK")
     badging = rl.apk_badging(built)
     if (badging["package"], badging["version_code"], badging["version_name"]) != \
             (rl.PACKAGE, str(target.version_code), target.version_name):
@@ -212,6 +260,8 @@ def main() -> int:
         elif name == "check":
             p.add_argument("--skip-keystores", action="store_true",
                            help="do not require the keystore files (CI validation, where no private key exists)")
+            p.add_argument("--signing-selftest", action="store_true",
+                           help="also build the release variant with a disposable key and require APK Signature Scheme v2+v3")
     v = sub.add_parser("verify")
     v.add_argument("directory", type=Path)
     v.add_argument("--channel", choices=rl.CHANNELS, required=True)
@@ -248,8 +298,17 @@ def main() -> int:
                 raise rl.ReleaseError(f"keystore not found: {keystore}")
             say(f"[check] Keystore present (not opened): {keystore}")
         if args.command == "check":
+            if args.signing_selftest:
+                signing_self_test()
             say("CHECK PASSED (no passwords were requested)")
             return 0
+
+        # Fail fast without a console, then prove the signing configuration with a disposable key, all before any
+        # production password is requested.
+        if not interactive_console():
+            raise rl.ReleaseError("passwords must be typed in an interactive PowerShell or Command Prompt window "
+                                  "(not Git Bash/mintty, a pipe or a redirected input)")
+        self_test = signing_self_test()
 
         if args.only:
             plan = [t for t in plan if t.name == args.only]
@@ -263,7 +322,7 @@ def main() -> int:
 
         say("\n[trust]")
         trust = establish_trust(args.keystore, args.alias, args.metadata_keystore, args.metadata_alias, secrets)
-        tests = run_regression_tests()
+        tests = self_test + run_regression_tests()
         for target in plan:
             build_target(target, trust, args.keystore, args.alias, args.metadata_keystore, args.metadata_alias, secrets, tests)
         secrets.clear()

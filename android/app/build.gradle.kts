@@ -1,3 +1,6 @@
+import com.android.apksig.ApkVerifier
+import com.android.build.api.artifact.SingleArtifact
+import java.io.File
 import java.security.MessageDigest
 import java.util.Base64
 
@@ -96,6 +99,14 @@ android {
             storePassword = keystorePassword
             keyAlias = keyAliasName
             keyPassword = keyPasswordValue
+            // Official APKs carry APK Signature Scheme v2 and v3. AGP 9.1.1 adds v3 only when enableV3Signing is
+            // set (its default is false) and derives v2 from minSdk, so both are explicit. v3 is the scheme that
+            // allows a future signing-key rotation. v1 (JAR signing) is unnecessary from API 24, and v4 needs a
+            // separate .idsig file for incremental installs, so both stay off. Checked after packaging below.
+            enableV1Signing = false
+            enableV2Signing = true
+            enableV3Signing = true
+            enableV4Signing = false
         }
     }
 
@@ -115,7 +126,13 @@ android {
     }
 }
 
-val releaseProblems = releaseSigningProblems + trustProblems
+val releaseSchemeProblems = android.signingConfigs.getByName("release").let { config ->
+    buildList {
+        if (config.enableV2Signing != true) add("release signing must enable APK Signature Scheme v2")
+        if (config.enableV3Signing != true) add("release signing must enable APK Signature Scheme v3")
+    }
+}
+val releaseProblems = releaseSigningProblems + trustProblems + releaseSchemeProblems
 val verifyReleaseConfiguration by tasks.registering {
     description = "Fails a release build when production signing or the update trust anchors are missing."
     doLast {
@@ -126,6 +143,39 @@ val verifyReleaseConfiguration by tasks.registering {
 }
 tasks.matching { it.name == "packageRelease" || it.name == "assembleRelease" || it.name == "bundleRelease" }
     .configureEach { dependsOn(verifyReleaseConfiguration) }
+
+// After packaging, verify the release APK itself with AGP's own apksig library: a release build that is not
+// verified with both v2 and v3 fails here, whatever the DSL or a future AGP default says.
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        val apkFolder = variant.artifacts.get(SingleArtifact.APK)
+        val loader = variant.artifacts.getBuiltArtifactsLoader()
+        val verifyApkSignatures = tasks.register("verify${variant.name.replaceFirstChar(Char::titlecase)}ApkSignatures") {
+            description = "Fails unless every ${variant.name} APK verifies with APK Signature Scheme v2 and v3."
+            inputs.files(apkFolder)
+            doLast {
+                val apks = loader.load(apkFolder.get())?.elements?.map { File(it.outputFile) }.orEmpty()
+                if (apks.isEmpty()) throw GradleException("No ${variant.name} APK was produced to verify")
+                for (apk in apks) {
+                    val result = ApkVerifier.Builder(apk).build().verify()
+                    val missing = buildList {
+                        if (!result.isVerified) add("verification")
+                        if (!result.isVerifiedUsingV2Scheme) add("v2")
+                        if (!result.isVerifiedUsingV3Scheme) add("v3")
+                    }
+                    if (missing.isNotEmpty()) {
+                        val errors = result.errors.joinToString { it.toString() }
+                        throw GradleException("${apk.name} failed APK signature checks: ${missing.joinToString()}" +
+                            if (errors.isEmpty()) "" else " (errors: $errors)")
+                    }
+                    logger.lifecycle("${apk.name}: APK Signature Scheme v2 and v3 verified")
+                }
+            }
+        }
+        tasks.matching { it.name == "assemble${variant.name.replaceFirstChar(Char::titlecase)}" }
+            .configureEach { dependsOn(verifyApkSignatures) }
+    }
+}
 
 dependencies {
     // Background update checks (owner-approved for 1.4.0). WorkManager persists its own schedule internally.

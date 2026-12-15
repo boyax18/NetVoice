@@ -69,5 +69,5 @@ jobs:
           fi
           grep -q "Release build refused" release-guard.log
           echo "Release build correctly refused without production signing."
-      - name: Release plan check (no keys, no passwords)
-        run: python release/tools/prepare_release.py check --plan release/plans/1.4.0.json --skip-keystores
+      - name: Release plan check and disposable-key signing self-test (APK Signature Scheme v2 and v3)
+        run: python release/tools/prepare_release.py check --plan release/plans/1.4.0.json --skip-keystores --signing-selftest

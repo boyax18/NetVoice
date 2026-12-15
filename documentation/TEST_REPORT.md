@@ -26,6 +26,33 @@ All results below are **[auto]** or agent checks on the development laptop (Wind
 
 Not yet performed: production signing and artifact generation (owner passwords), GitHub Actions runs, website and release publication, and every physical check in `UPDATER_TRACKER.md` (UPD-13).
 
+### Release-signing correction: APK Signature Scheme v3 (2026-12-15)
+
+**[owner]** The owner's first `prepare_release.py build` passed the preceding regression tests and built 1.4.0-test.1 with the production key. The release tool then refused the APK. `apksigner verify` reported Verifies, v2 true, **v3 false**, signer `c7f55711…903c`, RSA 3072. **[agent]** The leftover `app-release.apk` (versionCode 9) gave the same result: v1, v3, v3.1 and v4 false. The archived 1.3.0 APK verifies with v2 and v3. No release artifact was kept, and the exported metadata public key (`d1e4547f…8b0c`) is a valid P-256 SubjectPublicKeyInfo whose SHA-256 matches its key id.
+
+**Root cause.** The release signing configuration left `enableV3Signing` unset. In AGP 9.1.1, unset means off (`SigningConfigImpl`: v3 is the DSL value, default false; v2 defaults to on when minSdk < 28). 1.3.0 carried v3 only because it was re-signed by hand with `apksigner`, whose defaults include v3. No earlier automated test ran a Gradle release build with a key.
+
+**Correction.** Explicit `enableV2Signing = true` and `enableV3Signing = true` (v1 and v4 off), plus two guards:
+- `verifyReleaseConfiguration` refuses a configuration without v2 and v3.
+- `verifyReleaseApkSignatures` checks the packaged APK with apksig.
+
+`prepare_release.py` gained a disposable-key self-test, which `build` runs before requesting any password and CI runs too. The shared release-tool check (`require_signature_schemes`) and its v2+v3 requirement are unchanged in strictness. The production keys and trust files were not opened or changed.
+
+| Check | Command | Observed result |
+|---|---|---|
+| Disposable-key release build (corrected configuration) | `python release\tools\prepare_release.py check --plan release\plans\1.4.0.json --signing-selftest` | **CHECK PASSED**: "disposable-key build verified with APK Signature Scheme v2 and v3"; the disposable APK and keystore were deleted afterwards |
+| Same, with `apksigner` output (scratch copy of `android/`, disposable RSA 3072 key) | `gradlew.bat --no-daemon :app:assembleRelease`, then `apksigner verify --verbose --print-certs` | BUILD SUCCESSFUL; Gradle logged "app-release.apk: APK Signature Scheme v2 and v3 verified"; apksigner: Verifies, v1 false, **v2 true, v3 true**, v4 false, signer = the disposable certificate, RSA 3072; package `com.netvoice.app` 1.4.0 (11) |
+| Negative: v3 disabled (scratch copy) | `enableV3Signing = false`, then `:app:assembleRelease` | **Refused** before packaging: "release signing must enable APK Signature Scheme v3" |
+| Negative: v3 disabled and configuration guard removed (scratch copy) | as above, guard condition replaced by `false` | **Failed** at `verifyReleaseApkSignatures`: "app-release.apk failed APK signature checks: v3" |
+| Scheme regression tests | `python -m unittest release/tools/tests/test_release_tools.py -k SignatureScheme -k ApkSignatureScheme -v` | **5 tests OK**: the recorded v2-only production output is rejected; v2 and v3 are each required. Real aapt2-built APKs signed with throwaway keys: v2+v3 passes, v2-only and v3-only are rejected, and full `verify_release_dir` accepts v2+v3 and rejects v2-only |
+| Release-tool suite | `python -m unittest discover -s release\tools\tests` | **38 tests OK** (33 before) |
+| Communication server regression | `python -m unittest discover -s server\tests` | **91 tests OK** |
+| Android regression after the change | `.\gradlew.bat --console=plain :app:testDebugUnitTest :app:assembleDebug :app:lintDebug` (from `android\`) | **101 tests, 0 failures, 0 errors**; debug APK built; lint **0 errors**, 43 warnings. The 2 new warnings are online "newer version available" notices (Gradle 9.9.4, `org.json` 20261213), not caused by this change; no upgrade was made |
+| Unsigned release build | `.\gradlew.bat --console=plain :app:assembleRelease` with no `NETVOICE_*` variables | Still **refused** at `verifyReleaseConfiguration` ("NETVOICE_KEYSTORE_PASSWORD is not set") |
+| Keys and trust files | `sha256sum release\trust\*`; keystore timestamps | Metadata public key files unchanged since the owner's run (`42a7d8a1…`, `1428ccd8…`); committed trust files unchanged; both production keystores not modified (last written 11:24 and 11:31 local, at creation). The production keys were not opened by any of these checks |
+
+The physical-device, production-build and CI results are still pending: the corrected production build needs the owner's passwords, and the workflows run only after the owner pushes.
+
 ## Background Listening and connection requests (2026-12-10)
 
 **Phase 1 [auto, simulated clients]**. `python -B -m unittest discover -s server/tests` from the repository root with the installed CPython passed **91 tests**. The suite covered immediate and consent-based starts, pending conversation continuity, waiting for active speech, deadline and cancellation cleanup, conflicting and reciprocal requests, both floor modes, repeated restoration, and old-session UDP isolation. The real-socket scenario held a private burst open across acceptance and verified that the new participant received audio only from the new session. Physical results for this extension are pending.
