@@ -154,6 +154,21 @@ class MainTests(unittest.TestCase):
         self.assertIn("Ethernet (Wired): 198.51.100.1", lines)
         self.assertNotIn("192.0.2.1", lines)
 
+    def test_addresses_missing_from_the_certificate_are_marked(self) -> None:
+        wifi = AdapterAddress("Wi-Fi", "Wireless", IPv4Address("192.0.2.1"))
+        wired = AdapterAddress("Ethernet", "Wired", IPv4Address("198.51.100.1"))
+        virtual = AdapterAddress("Virtual/software", "vEthernet", IPv4Address("203.0.113.1"))
+        lines = "\n".join(connection_addresses({wifi, wired, virtual}, "0.0.0.0", ("192.0.2.1",)))
+        self.assertIn("Wi-Fi (Wireless): 192.0.2.1\n", lines)
+        self.assertIn("Ethernet (Wired): 198.51.100.1 (not in the TLS certificate)", lines)
+        self.assertIn("vEthernet): 203.0.113.1 (not in the TLS certificate)", lines)
+        self.assertIn("Phones refuse an address that is not in the TLS certificate", lines)
+        # Every phone address certified: no warning. Without certificate information: the earlier output.
+        covered = "\n".join(connection_addresses({wifi, wired}, "0.0.0.0", ("192.0.2.1", "198.51.100.1")))
+        self.assertNotIn("not in the TLS certificate", covered)
+        self.assertNotIn("Phones refuse", covered)
+        self.assertNotIn("not in the TLS certificate", "\n".join(connection_addresses({wifi, wired}, "0.0.0.0")))
+
 
 class WatchAddressTests(unittest.IsolatedAsyncioTestCase):
     async def test_live_monitor_updates_only_when_addresses_change(self) -> None:

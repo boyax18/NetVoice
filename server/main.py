@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import datetime as dt
+import ipaddress
 import logging
 import sys
 from pathlib import Path
@@ -95,14 +96,22 @@ def build_config(args: argparse.Namespace, tls=None) -> ServerConfig:
 ADDRESS_POLL_SECONDS = 2
 
 
-def connection_addresses(addresses: set[AdapterAddress], bound_host: str) -> tuple[str, ...]:
+def connection_addresses(addresses: set[AdapterAddress], bound_host: str,
+                         certified: tuple[str, ...] | None = None) -> tuple[str, ...]:
+    """Console lines listing the addresses phones may enter. With ``certified`` (the iPAddress names of the TLS
+    certificate), addresses the certificate does not name are marked: phones refuse them (identity check)."""
+    named = None if certified is None else {ipaddress.ip_address(ip) for ip in certified}
     preferred = []
     other = []
+    uncovered = False
     for adapter in sorted(addresses):
         if bound_host != "0.0.0.0" and str(adapter.address) != bound_host:
             continue
         label = f"{adapter.kind} ({adapter.name})" if adapter.name else adapter.kind
         line = f"  {label}: {adapter.address}"
+        if named is not None and adapter.address not in named:
+            line += " (not in the TLS certificate)"
+            uncovered = uncovered or adapter.phone_candidate
         if adapter.phone_candidate:
             preferred.append(line)
         else:
@@ -112,6 +121,9 @@ def connection_addresses(addresses: set[AdapterAddress], bound_host: str) -> tup
     if preferred:
         lines.extend(preferred)
         lines.append("Enter the Wi-Fi or Ethernet address reachable from your phone.")
+        if uncovered:
+            lines.append("Phones refuse an address that is not in the TLS certificate (\"Server identity verification "
+                         "failed\"). Use a certified address or issue a certificate for it (DEPLOYMENT.md).")
     else:
         lines.append("  No active Wi-Fi or Ethernet IPv4 address available for phones.")
     if other:
@@ -120,12 +132,12 @@ def connection_addresses(addresses: set[AdapterAddress], bound_host: str) -> tup
     return tuple(lines)
 
 
-async def watch_addresses(bound_host: str) -> None:
+async def watch_addresses(bound_host: str, certified: tuple[str, ...] | None = None) -> None:
     previous = None
     while True:
         try:
             addresses = await asyncio.to_thread(local_ipv4_addresses)
-            lines = connection_addresses(addresses, bound_host)
+            lines = connection_addresses(addresses, bound_host, certified)
         except OSError as exc:
             lines = (f"Could not refresh server IPv4 addresses: {exc}. Check the connected adapter with ipconfig.",)
         if lines != previous:
@@ -134,7 +146,8 @@ async def watch_addresses(bound_host: str) -> None:
         await asyncio.sleep(ADDRESS_POLL_SECONDS)
 
 
-async def serve(config: ServerConfig, tls_messages: tuple[str, ...] = ()) -> None:
+async def serve(config: ServerConfig, tls_messages: tuple[str, ...] = (),
+                certified: tuple[str, ...] | None = None) -> None:
     server = NetVoiceServer(config)
     await server.start()
     groups = ", ".join(f"{i}={n}" for i, n in enumerate(config.hub.groups, start=1)) if config.hub else ""
@@ -144,7 +157,7 @@ async def serve(config: ServerConfig, tls_messages: tuple[str, ...] = ()) -> Non
         print(line, flush=True)
     print("Press Ctrl+C to stop.", flush=True)
     try:
-        await watch_addresses(server.bound_host)
+        await watch_addresses(server.bound_host, certified)
     finally:
         await server.close()
         logging.getLogger("netvoice.server").info("stopped; stats=%s", dict(sorted(server.hub.stats.items())))
@@ -159,12 +172,12 @@ def main(argv: list[str] | None = None) -> int:
     from netvoice.security import CertificateProblem
 
     try:
-        tls, _, tls_messages = load_tls(args)
+        tls, info, tls_messages = load_tls(args)
     except (CertificateProblem, OSError) as exc:
         print(f"NetVoice server cannot use its TLS certificate: {exc}", file=sys.stderr, flush=True)
         return 1
     try:
-        asyncio.run(serve(build_config(args, tls), tuple(tls_messages)))
+        asyncio.run(serve(build_config(args, tls), tuple(tls_messages), tuple(info.ip_addresses)))
     except KeyboardInterrupt:
         print("NetVoice server stopped.", flush=True)
     except OSError as exc:
