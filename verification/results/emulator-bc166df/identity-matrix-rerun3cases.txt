@@ -1,0 +1,20 @@
+01:14:32 ==== IDENTITY swap: app nv150-normal.apk, genuine k2 server, then rogue noekuext
+01:14:32   install -r failed (adb.exe: failed to install C:/Users/ronal/AppData/Local/Temp/claude/s/167286474567/scratchpad/verify/apks-bc166df\nv150-normal.apk: Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: Existing package com.netvoice.app signatures do not match newer version; ignoring!]); uninstalling first
+01:14:33 INSTALL nv150-normal.apk: Success; ['versionName=1.5.0']
+01:14:45 bl: Background Listening checked=True
+01:15:08   genuine server: Phone connected = True; app: ● Secure connection established
+01:15:44   rogue noekuext: attempts in 30s = 1 (at first check 0); pid=11506; service=absent foreground=-
+01:15:44   screen: Server identity verification failed: its certificate is not a NetVoice server certificate. Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+01:16:10   after one manual Connect: +1 attempt(s); screen: Server identity verification failed: its certificate is not a NetVoice server certificate. Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+01:16:10   rogue log: ["01:15:09 +   0.4s attempt 1 from ('127.0.0.1', 63748): handshake failed: UNEXPECTED_EOF_WHILE_READING", "01:15:10 +   1.4s attempt 2 from ('127.0.0.1', 63754): handshake failed: SSLV3_ALERT_CERTIFICATE_UNKNOWN", "01:15:55 +  46.8s attempt 3 from ('127.0.0.1', 57660): handshake failed: SSLV3_ALERT_CERTIFICATE_UNKNOWN"]
+01:16:10   bytes sent after a completed handshake: []
+01:16:19 ==== IDENTITY fresh: app nv150-normal.apk against 1.5.0 server with k1-a on the normal build (k1 not withdrawn there)
+01:16:50   first Connect: attempts=1; screen: ● Secure connection established
+01:17:19   after 30s: attempts=1; screen: ● Secure connection established
+01:17:31 ==== IDENTITY fresh: app netvoice-1.4.0.apk against genuine 1.5.0 server (k2): published 1.4.0 app
+01:17:31   install -r failed (adb.exe: failed to install C:/Users/ronal/AppData/Local/Temp/claude/s/167286474567/scratchpad/verify/apks-bc166df\netvoice-1.4.0.apk: Failure [INSTALL_FAILED_VERSION_DOWNGRADE: Downgrade detected: Update version code 11 is older than current 12]); uninstalling first
+01:17:33 INSTALL netvoice-1.4.0.apk: Success; ['versionName=1.4.0']
+01:17:46 bl: Background Listening checked=True
+01:18:21   first Connect: attempts=1; screen: This app version does not match the server version.
+01:18:50   after 30s: attempts=1; screen: This app version does not match the server version.
+01:18:59 ==== IDENTITY matrix done

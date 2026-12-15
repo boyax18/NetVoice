@@ -1,0 +1,11 @@
+V-03a retest at d221b45 (real tshark): failure path x10, then T1, T2, T4
+run 1: scenario failed: capture stopped and C:\Users\ronal\AppData\Local\Temp\claude\s\167286474567\scratchpad\verify\v03a\f-1.pcapng deleted the server exited with code 1 before opening port 6000; see the server log 
+run 2: scenario failed: capture stopped and C:\Users\ronal\AppData\Local\Temp\claude\s\167286474567\scratchpad\verify\v03a\f-2.pcapng deleted the server exited with code 1 before opening port 6000; see the server log 
+run 3: scenario failed: capture stopped and C:\Users\ronal\AppData\Local\Temp\claude\s\167286474567\scratchpad\verify\v03a\f-3.pcapng deleted the server exited with code 1 before opening port 6000; see the server log 
+run 4: scenario failed: capture stopped and C:\Users\ronal\AppData\Local\Temp\claude\s\167286474567\scratchpad\verify\v03a\f-4.pcapng deleted the server exited with code 1 before opening port 6000; see the server log 
+run 5: scenario failed: capture stopped and C:\Users\ronal\AppData\Local\Temp\claude\s\167286474567\scratchpad\verify\v03a\f-5.pcapng deleted the server exited with code 1 before opening port 6000; see the server log 
+run 6: scenario failed: capture stopped and C:\Users\ronal\AppData\Local\Temp\claude\s\167286474567\scratchpad\verify\v03a\f-6.pcapng deleted the server exited with code 1 before opening port 6000; see the server log 
+run 7: scenario failed: capture stopped and C:\Users\ronal\AppData\Local\Temp\claude\s\167286474567\scratchpad\verify\v03a\f-7.pcapng deleted the server exited with code 1 before opening port 6000; see the server log 
+run 8: scenario failed: capture stopped and C:\Users\ronal\AppData\Local\Temp\claude\s\167286474567\scratchpad\verify\v03a\f-8.pcapng deleted the server exited with code 1 before opening port 6000; see the server log 
+run 9: scenario failed: capture stopped and C:\Users\ronal\AppData\Local\Temp\claude\s\167286474567\scratchpad\verify\v03a\f-9.pcapng deleted the server exited with code 1 before opening port 6000; see the server log 
+run 10: scenario failed: capture stopped and C:\Users\ronal\AppData\Local\Temp\claude\s\167286474567\scratchpad\verify\v03a\f-10.pcapng deleted the server exited with code 1 before opening port 6000; see the server log 

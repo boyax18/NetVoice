@@ -1,0 +1,197 @@
+{
+  "started": "2026-12-16T01:06:30",
+  "server_dir": "C:\\Users\\ronal\\AppData\\Local\\Temp\\claude\\s\\167286474567\\scratchpad\\verify\\wt-3a9d863\\server",
+  "counts": {
+    "PASS": 29,
+    "FAIL": 0,
+    "OBSERVATION": 2
+  },
+  "results": [
+    {
+      "id": "S-TLS-01",
+      "title": "Default handshake: TLS 1.3, AEAD suite, no compression, server certificate for the IP",
+      "status": "PASS",
+      "evidence": "version=TLSv1.3 cipher=TLS_AES_256_GCM_SHA384 compression=None handshake=8.7 ms; verified against the test CA with IP identity check; subjectAltName=(('IP Address', '127.0.0.1'), ('IP Address', '10.0.2.2')); welcome.protocol=2 voice.cipher=AES-256-GCM"
+    },
+    {
+      "id": "S-TLS-02",
+      "title": "TLS 1.2 (the Android 8-9 path) negotiates ECDHE with an AEAD suite",
+      "status": "PASS",
+      "evidence": "version=TLSv1.2 cipher=ECDHE-ECDSA-AES256-GCM-SHA384 bits=256"
+    },
+    {
+      "id": "S-TLS-03",
+      "title": "TLS 1.0 and 1.1 are refused by the server",
+      "status": "PASS",
+      "evidence": "TLS 1.1: TLSV1_ALERT_PROTOCOL_VERSION; TLS 1.0: TLSV1_ALERT_PROTOCOL_VERSION; server tls_handshake_failed +2 (the refusal happened at the server)"
+    },
+    {
+      "id": "S-TLS-04",
+      "title": "TLS 1.2 accepts only ECDHE + AEAD: CBC and NULL suites are refused by the server",
+      "status": "PASS",
+      "evidence": "ECDHE-ECDSA-AES128-GCM-SHA256: accepted (ECDHE-ECDSA-AES128-GCM-SHA256); ECDHE-ECDSA-AES256-GCM-SHA384: accepted (ECDHE-ECDSA-AES256-GCM-SHA384); ECDHE-ECDSA-CHACHA20-POLY1305: accepted (ECDHE-ECDSA-CHACHA20-POLY1305); ECDHE-ECDSA-AES128-SHA256: refused (SSLV3_ALERT_HANDSHAKE_FAILURE); ECDHE-ECDSA-AES256-SHA: refused (SSLV3_ALERT_HANDSHAKE_FAILURE); ECDHE-ECDSA-NULL-SHA: refused (SSLV3_ALERT_HANDSHAKE_FAILURE); server tls_handshake_failed +3. Static-RSA and DHE-RSA suites cannot be negotiated with the ECDSA certificate at all"
+    },
+    {
+      "id": "S-TLS-05",
+      "title": "TLS 1.3: no session tickets issued, so every connection is a full ECDHE handshake",
+      "status": "PASS",
+      "evidence": "first session has_ticket=False; offering it again: session_reused=False"
+    },
+    {
+      "id": "S-TLS-06",
+      "title": "TLS 1.2 session-ID resumption (documented residual) still yields fresh voice keys and a fresh session token",
+      "status": "PASS",
+      "evidence": "session_reused=True (documented in SECURITY_ARCHITECTURE.md as possible); checks {'welcome': True, 'new_token': True, 'new_up_key': True, 'new_down_key': True}; reply type=welcome code=None"
+    },
+    {
+      "id": "S-PT-01",
+      "title": "A protocol-1 (plaintext) client gets one fixed unsupported_protocol notice, then the close; no session starts",
+      "status": "PASS",
+      "evidence": "frames=[{'type': 'error', 'code': 'unsupported_protocol', 'fatal': True, 'message': 'This server requires NetVoice 1.5.0 or later (encrypted protocol 2). Update the app in Settings > Application Updates.'}] trailing_bytes=0; server half-closed (FIN) 0.0 s after the hello, then discarded input as designed; legacy_protocol_rejected +1, clients_accepted +0; the plaintext join that followed got no reply"
+    },
+    {
+      "id": "S-PT-02",
+      "title": "Bytes that are neither TLS nor protocol 1 are closed without any reply",
+      "status": "PASS",
+      "evidence": "bytes_received=0 closed_after=0.0 s; tcp_not_tls +1"
+    },
+    {
+      "id": "S-PT-03",
+      "title": "Protocol 1 inside TLS is rejected (no downgrade of the inner protocol)",
+      "status": "PASS",
+      "evidence": "reply={'type': 'error', 'code': 'unsupported_protocol', 'message': 'server speaks protocol 2', 'fatal': True} connection_closed=True"
+    },
+    {
+      "id": "S-PT-04",
+      "title": "The first message inside TLS must be hello",
+      "status": "PASS",
+      "evidence": "reply={'type': 'error', 'code': 'hello_required', 'message': 'first message must be hello', 'fatal': True} connection_closed=True"
+    },
+    {
+      "id": "S-PT-05",
+      "title": "An oversized frame (9 000 > 8 192 bytes) is refused and the connection closed",
+      "status": "PASS",
+      "evidence": "reply={'type': 'error', 'code': 'frame_too_large', 'message': 'invalid frame length 9000', 'fatal': True}"
+    },
+    {
+      "id": "S-PT-06",
+      "title": "Unfinished TLS handshakes are closed by the 10 s handshake timeout",
+      "status": "PASS",
+      "evidence": "one TLS byte then silence: closed after 10.0 s; no bytes at all: closed after 10.0 s; tls_handshake_timeouts +2"
+    },
+    {
+      "id": "S-PT-07",
+      "title": "A TLS connection that never sends hello is closed by the 10 s hello timeout",
+      "status": "PASS",
+      "evidence": "closed 10.0 s after the handshake; hello_timeouts +1"
+    },
+    {
+      "id": "S-PT-08",
+      "title": "Connection limits (--max-clients 1): a second user gets server_full; 16 unfinished connections fill the pending allowance and the next one is refused at once; the connected user keeps working",
+      "status": "PASS",
+      "evidence": "second hello -> server_full; 17th unfinished connection closed after 0.0 s; connections_refused_busy +1; connected user ping -> pong=True; after the 16 closed, a new connection completed TLS and was answered (server_full, as Full1 still holds the only slot)"
+    },
+    {
+      "id": "S-UDP-01",
+      "title": "REGISTER (32 B) is answered by an authenticated REGISTER_ACK (40 B) that echoes its packet number, under the separate downlink key",
+      "status": "PASS",
+      "evidence": "ack type=2 key_id=174806404 (downlink 174806404, uplink 2223572277) pn=0 echo=0 len=40; does not open with the uplink key; uplink and downlink keys and IVs differ"
+    },
+    {
+      "id": "S-UDP-02",
+      "title": "A replayed REGISTER is dropped (no second ACK)",
+      "status": "PASS",
+      "evidence": "first copy acknowledged=True; the replay produced 0 datagrams; udp_replay +1"
+    },
+    {
+      "id": "S-UDP-03",
+      "title": "Modified, truncated, wrong-version and wrong-type datagrams are dropped, each at the documented check; a forgery does not consume the genuine packet number",
+      "status": "PASS",
+      "evidence": "replies to 7 forgeries: 0; the genuine REGISTER sent afterwards was acknowledged=True; counters {'udp_auth_failed': 2, 'udp_unknown_key': 1, 'udp_unexpected_type': 1, 'udp_invalid_bad_length': 1, 'udp_invalid_bad_version': 1, 'udp_invalid_bad_magic': 1, 'udp_replay': 0}"
+    },
+    {
+      "id": "S-UDP-04",
+      "title": "Group audio reaches each member intact, re-encrypted per member; another group and lobby users receive nothing",
+      "status": "PASS",
+      "evidence": "B 20/20 and B2 20/20 intact (speaker, session, burst, sequence and PCM equal what A sent); datagrams to C (Staff) 0, D (lobby) 0, E (lobby) 0"
+    },
+    {
+      "id": "S-UDP-05",
+      "title": "Per-listener keys: one frame has a different key id and ciphertext for each listener, and no other key opens it",
+      "status": "PASS",
+      "evidence": "key ids B=4259239052 B2=3570097201; ciphertexts differ between B, B2 and the uplink original; B2's key on B's copy: rejected; B's key on B2's copy: rejected; A's uplink key on B's copy: rejected; B's key on A's uplink original: rejected"
+    },
+    {
+      "id": "S-UDP-06",
+      "title": "Sender binding, endpoint binding and the 128-packet replay window hold for AUDIO",
+      "status": "PASS",
+      "evidence": "forwarded to B 1, to B2 1 (only the fresh in-window frame); counters {'audio_drop_wrong_sender': 1, 'audio_drop_unregistered': 1, 'udp_replay': 2, 'audio_accepted': 1}"
+    },
+    {
+      "id": "S-UDP-07",
+      "title": "A former speaker and a member of another session cannot inject audio",
+      "status": "PASS",
+      "evidence": "counters {'audio_accepted': 0, 'audio_drop_not_speaker': 1, 'audio_drop_wrong_session': 1}"
+    },
+    {
+      "id": "S-UDP-08",
+      "title": "Private-call audio reaches only the other member",
+      "status": "PASS",
+      "evidence": "direct session 1000: E received 10/10; datagrams to A, B, B2, C: [0, 0, 0, 0]"
+    },
+    {
+      "id": "S-UDP-09",
+      "title": "Nonce uniqueness: no (key id, packet number) pair repeats, numbers rise per key, and key ids are unique",
+      "status": "PASS",
+      "evidence": "60 authenticated downlink datagrams, 60 distinct (key id, packet number) pairs; increasing per receiver=True; 12 live key ids, 12 distinct"
+    },
+    {
+      "id": "S-UDP-10",
+      "title": "Endpoint race (documented in protocol/README.md section 4.2): a copied REGISTER that arrives first from another address moves the voice endpoint until the client's next REGISTER",
+      "status": "OBSERVATION",
+      "evidence": "endpoint moved to port 52933 (observer socket 52933); the client's own copy was counted as a replay (+1); while moved, the client received 0 audio frame(s) and the observer received 2 datagram(s) (REGISTER_ACK, AUDIO) that only the client's downlink key opens; after the client's next REGISTER it received 1. Confidentiality and integrity hold; availability is affected for up to one keepalive interval (5 s)"
+    },
+    {
+      "id": "S-UDP-11",
+      "title": "Resume: a wrong token is refused; the right token replaces the old connection with a new token and new keys; the old keys stop working",
+      "status": "PASS",
+      "evidence": "wrong token -> username_taken; old connection got bye reason=replaced; new token differs=True; key ids (2786509188, 3570097201) -> (3679646523, 145385175); REGISTER under the old uplink key -> udp_unknown_key +1"
+    },
+    {
+      "id": "S-SES-01",
+      "title": "Identity limitation (documented): a connected name cannot be taken without its token, but anyone can use any free name - there is no user authentication",
+      "status": "OBSERVATION",
+      "evidence": "while VerC was connected -> username_taken; after VerC left, another client became 'VerC' (type=welcome)"
+    },
+    {
+      "id": "S-UDP-12",
+      "title": "3 000 forged AUDIO datagrams with arbitrary key ids are dropped before any decryption; service continues",
+      "status": "PASS",
+      "evidence": "sent 3000 in 0.19 s; counters {'udp_unknown_key': 3000, 'udp_auth_failed': 0, 'audio_accepted': 0}; not counted (lost in the operating system's receive buffer): 0; registration still answered=True"
+    },
+    {
+      "id": "S-CERT-01",
+      "title": "The server refuses to start with an unusable certificate or key",
+      "status": "PASS",
+      "evidence": "expired: exit=1 -> NetVoice server cannot use its TLS certificate: certificate expired on 2026-12-14 17:07 UTC | not yet valid: exit=1 -> NetVoice server cannot use its TLS certificate: certificate is not valid before 2026-12-17 17:07 UTC | no serverAuth usage: exit=1 -> NetVoice server cannot use its TLS certificate: certificate lacks the serverAuth extended key usage | no IP subjectAltName: exit=1 -> NetVoice server cannot use its TLS certificate: certificate names no IP address in subjectAltName | IP SAN not covering 127.0.0.1: exit=1 -> NetVoice server cannot use its TLS certificate: the certificate does not name the bound address 127.0.0.1 | private key of another certificate: exit=1 -> NetVoice server cannot use its TLS certificate: cannot load the certificate and key: KEY_VALUES_MISMATCH | not a certificate: exit=1 -> Data\\Local\\Temp\\claude\\s\\167286474567\\scratchpad\\verify\\out-sec-3a9d863\\certs-negative\\junk.pem is not a PEM certificate"
+    },
+    {
+      "id": "S-CERT-02",
+      "title": "A certificate that expires within 30 days starts with a warning",
+      "status": "PASS",
+      "evidence": "['WARNING: the TLS certificate expires on 2026-12-25 17:07 UTC. Issue a new certificate before then (DEPLOYMENT.md).']"
+    },
+    {
+      "id": "S-KEY-01",
+      "title": "Rekey (limits lowered in-process to 8 and 16): fresh keys and ids; a wrong epoch is ignored; the downlink switches only after voice_keys_ack; the replaced uplink key works only during the grace period",
+      "status": "PASS",
+      "evidence": "voice_keys epoch=1 after 8 packets; 4 distinct key ids=True; ack with a wrong epoch -> voice_keys_ack_stale +1; (key, ack pn, echoed pn) before the ack [('old', 8, 0)], after it [('new', 0, 1)]; old uplink key within 1.5 s grace [('new', 1, 8)], after it [] (udp_unknown_key +1)"
+    },
+    {
+      "id": "S-KEY-02",
+      "title": "A client that never confirms new keys is disconnected when its downlink key reaches the limit (16 here); no key carries more than the limit",
+      "status": "PASS",
+      "evidence": "voice_keys was offered=True and never acknowledged; datagrams received under the original downlink key=16; then bye={'type': 'bye', 'reason': 'protocol_error'}; udp_send_key_exhausted +1; the speaker followed 2 rekey(s) and sent 16 frames"
+    }
+  ]
+}

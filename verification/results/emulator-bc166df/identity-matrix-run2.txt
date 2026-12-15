@@ -1,0 +1,71 @@
+00:58:31 ==== IDENTITY swap: app nv150-normal.apk, genuine k2 server, then rogue expired
+00:58:32 INSTALL nv150-normal.apk: Success; ['versionName=1.5.0']
+00:58:41 bl: Background Listening checked=True
+00:58:56   genuine server: Phone connected = True; app: ● Secure connection established
+00:59:32   rogue expired: attempts in 30s = 1 (at first check 0); pid=7536; service=absent foreground=-
+00:59:32   screen: Server identity verification failed: its certificate has expired, or this phone's date and time are wrong. Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+00:59:54   after one manual Connect: +1 attempt(s); screen: Server identity verification failed: its certificate has expired, or this phone's date and time are wrong. Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+00:59:54   rogue log: ["00:58:57 +   0.3s attempt 1 from ('127.0.0.1', 51973): handshake failed: UNEXPECTED_EOF_WHILE_READING", "00:58:58 +   1.4s attempt 2 from ('127.0.0.1', 51974): handshake failed: SSLV3_ALERT_CERTIFICATE_UNKNOWN", "00:59:39 +  42.6s attempt 3 from ('127.0.0.1', 52031): handshake failed: SSLV3_ALERT_CERTIFICATE_UNKNOWN"]
+00:59:54   bytes sent after a completed handshake: []
+01:00:03 ==== IDENTITY swap: app nv150-normal.apk, genuine k2 server, then rogue future
+01:00:18   genuine server: Phone connected = True; app: ● Secure connection established
+01:00:54   rogue future: attempts in 30s = 1 (at first check 0); pid=7536; service=absent foreground=-
+01:00:54   screen: Server identity verification failed: its certificate is not valid yet (check this phone's date and time). Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+01:01:16   after one manual Connect: +1 attempt(s); screen: Server identity verification failed: its certificate is not valid yet (check this phone's date and time). Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+01:01:16   rogue log: ["01:00:18 +   0.4s attempt 1 from ('127.0.0.1', 56201): handshake failed: UNEXPECTED_EOF_WHILE_READING", "01:00:20 +   1.4s attempt 2 from ('127.0.0.1', 56204): handshake failed: SSLV3_ALERT_CERTIFICATE_UNKNOWN", "01:01:01 +  42.6s attempt 3 from ('127.0.0.1', 49723): handshake failed: SSLV3_ALERT_CERTIFICATE_UNKNOWN"]
+01:01:16   bytes sent after a completed handshake: []
+01:01:25 ==== IDENTITY swap: app nv150-normal.apk, genuine k2 server, then rogue wrongip
+01:01:42   genuine server: Phone connected = True; app: ● Secure connection established
+01:02:18   rogue wrongip: attempts in 30s = 1 (at first check 0); pid=7536; service=absent foreground=-
+01:02:18   screen: Server identity verification failed: its certificate is not issued for the address 10.0.2.2. Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+01:02:40   after one manual Connect: +1 attempt(s); screen: Server identity verification failed: its certificate is not issued for the address 10.0.2.2. Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+01:02:40   rogue log: ["01:01:43 +   0.3s attempt 1 from ('127.0.0.1', 52909): handshake failed: UNEXPECTED_EOF_WHILE_READING", "01:01:44 +   1.4s attempt 2 from ('127.0.0.1', 52910): handshake failed: SSLV3_ALERT_CERTIFICATE_UNKNOWN", "01:02:25 +  42.6s attempt 3 from ('127.0.0.1', 57214): handshake failed: SSLV3_ALERT_CERTIFICATE_UNKNOWN"]
+01:02:40   bytes sent after a completed handshake: []
+01:02:49 ==== IDENTITY swap: app nv150-normal.apk, genuine k2 server, then rogue noeku
+01:03:05   genuine server: Phone connected = True; app: ● Secure connection established
+01:03:40   rogue noeku: attempts in 30s = 1 (at first check 0); pid=7536; service=absent foreground=-
+01:03:40   screen: Server identity verification failed: it is not a trusted NetVoice server. Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+01:04:02   after one manual Connect: +1 attempt(s); screen: Server identity verification failed: it is not a trusted NetVoice server. Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+01:04:02   rogue log: ["01:03:05 +   0.4s attempt 1 from ('127.0.0.1', 54918): handshake failed: UNEXPECTED_EOF_WHILE_READING", "01:03:06 +   1.4s attempt 2 from ('127.0.0.1', 54920): handshake failed: SSLV3_ALERT_CERTIFICATE_UNKNOWN", "01:03:47 +  42.7s attempt 3 from ('127.0.0.1', 54984): handshake failed: SSLV3_ALERT_CERTIFICATE_UNKNOWN"]
+01:04:02   bytes sent after a completed handshake: []
+01:04:12 ==== IDENTITY swap: app nv150-normal.apk, genuine k2 server, then rogue untrusted
+01:04:29   genuine server: Phone connected = True; app: ● Secure connection established
+01:05:05   rogue untrusted: attempts in 30s = 1 (at first check 0); pid=7536; service=absent foreground=-
+01:05:05   screen: Server identity verification failed: it is not a trusted NetVoice server. Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+01:05:27   after one manual Connect: +1 attempt(s); screen: Server identity verification failed: it is not a trusted NetVoice server. Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+01:05:27   rogue log: ["01:04:30 +   0.3s attempt 1 from ('127.0.0.1', 58080): handshake failed: UNEXPECTED_EOF_WHILE_READING", "01:04:31 +   1.4s attempt 2 from ('127.0.0.1', 58082): handshake failed: SSLV3_ALERT_CERTIFICATE_UNKNOWN", "01:05:12 +  42.8s attempt 3 from ('127.0.0.1', 58383): handshake failed: SSLV3_ALERT_CERTIFICATE_UNKNOWN"]
+01:05:27   bytes sent after a completed handshake: []
+01:05:36 ==== IDENTITY swap: app nv150-normal.apk, genuine k2 server, then old v1.3.0
+01:05:51   genuine server: Phone connected = True; app: ● Secure connection established
+01:06:27   old v1.3.0: attempts in 30s = 1 (at first check 0); pid=7536; service=absent foreground=-
+01:06:27   screen: Incompatible server version: the server at 10.0.2.2 does not use the encrypted protocol of NetVoice 1.5.0. The server must be updated to NetVoice 1.5.0 or later.
+01:06:49   after one manual Connect: +1 attempt(s); screen: Incompatible server version: the server at 10.0.2.2 does not use the encrypted protocol of NetVoice 1.5.0. The server must be updated to NetVoice 1.5.0 or later.
+01:06:58 ==== IDENTITY swap: app nv150-denied-k1.apk, genuine k2 server, then server k1-a
+01:07:00 INSTALL nv150-denied-k1.apk: Success; ['versionName=1.5.0']
+01:07:09 bl: Background Listening checked=True
+01:07:27   genuine server: Phone connected = True; app: ● Secure connection established
+01:08:03   server k1-a: attempts in 30s = 1 (at first check 0); pid=9386; service=absent foreground=-
+01:08:03   screen: Server identity verification failed: its key has been withdrawn by the NetVoice administrator. Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+01:08:26   after one manual Connect: +1 attempt(s); screen: Server identity verification failed: its key has been withdrawn by the NetVoice administrator. Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+01:08:35 ==== IDENTITY swap: app nv150-denied-k1.apk, genuine k2 server, then server k1-b
+01:08:50   genuine server: Phone connected = True; app: ● Secure connection established
+01:09:25   server k1-b: attempts in 30s = 1 (at first check 0); pid=9386; service=absent foreground=-
+01:09:25   screen: Server identity verification failed: its key has been withdrawn by the NetVoice administrator. Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+01:09:48   after one manual Connect: +1 attempt(s); screen: Server identity verification failed: its key has been withdrawn by the NetVoice administrator. Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+01:09:57 ==== IDENTITY fresh: app nv150-denied-ca.apk against genuine 1.5.0 server (k2) with the CA withdrawn in the build
+01:09:57 INSTALL nv150-denied-ca.apk: Success; ['versionName=1.5.0']
+01:10:07 bl: Background Listening checked=True
+01:10:33   first Connect: attempts=1; screen: Server identity verification failed: this NetVoice build has no trusted server certificate authority. Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+01:11:03   after 30s: attempts=1; screen: Server identity verification failed: this NetVoice build has no trusted server certificate authority. Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+01:11:12 ==== IDENTITY fresh: app nv150-normal.apk against 1.5.0 server with k1-a on the normal build (k1 not withdrawn there)
+01:11:13 INSTALL nv150-normal.apk: Success; ['versionName=1.5.0']
+01:11:22 bl: Background Listening checked=True
+01:11:49   first Connect: attempts=1; screen: ● Secure connection established
+01:12:18   after 30s: attempts=4; screen: ● Secure connection established
+01:12:30 ==== IDENTITY fresh: app netvoice-1.4.0.apk against genuine 1.5.0 server (k2): published 1.4.0 app
+01:12:30   install -r failed (adb.exe: failed to install C:/Users/ronal/AppData/Local/Temp/claude/s/167286474567/scratchpad/verify/apks-bc166df\netvoice-1.4.0.apk: Failure [INSTALL_FAILED_VERSION_DOWNGRADE: Downgrade detected: Update version code 11 is older than current 12]); uninstalling first
+01:12:32 INSTALL netvoice-1.4.0.apk: Success; ['versionName=1.4.0']
+01:12:44 bl: Background Listening checked=True
+01:13:12   first Connect: attempts=0; screen: (no status line) ['NetVoice', 'Offline Wi-Fi Walkie-Talkie', 'Username', 'e.g. Ana', 'Server IP address', 'IPv4 address from the server']
+01:13:41   after 30s: attempts=0; screen: (no status line) ['NetVoice', 'Offline Wi-Fi Walkie-Talkie', 'Username', 'e.g. Ana', 'Server IP address', 'IPv4 address from the server']
+01:13:50 ==== IDENTITY matrix done

@@ -1,0 +1,52 @@
+2026-12-16 00:29:16,767 INFO netvoice.server: listening on TCP 127.0.0.1:6000 and UDP 127.0.0.1:6001
+NetVoice server 1.5.0 ready: TCP 6000 (TLS), UDP 6001 (AES-256-GCM), floor=session, groups: 1=General, 2=Staff, 3=Trainees
+TLS certificate for 10.0.2.2, 127.0.0.1; issuer CN=Verifier test CA; valid until 2027-01-14 UTC; SHA-256 e4d1b3deb1ae902c2e6dec1cd9d2b008d7a98bbe6b3713f8b4c6c1efde63f598
+WARNING: the TLS certificate expires on 2027-01-14 16:18 UTC. Issue a new certificate before then (DEPLOYMENT.md).
+Press Ctrl+C to stop.
+Server IPv4 addresses (bound to 127.0.0.1):
+  No active Wi-Fi or Ethernet IPv4 address available for phones.
+2026-12-16 00:29:24,657 INFO netvoice.hub: client 1 connected as 'Observer'
+2026-12-16 00:29:24,658 INFO netvoice.server: client 1 address ('127.0.0.1', 57955) (TLSv1.3)
+2026-12-16 00:29:24,667 INFO netvoice.hub: client 1 (Observer) voice endpoint 127.0.0.1:59536
+2026-12-16 00:30:14,379 INFO netvoice.hub: client 2 connected as 'Phone'
+2026-12-16 00:30:14,379 INFO netvoice.server: client 2 address ('127.0.0.1', 51423) (TLSv1.3)
+2026-12-16 00:30:14,392 INFO netvoice.hub: client 2 (Phone) voice endpoint 127.0.0.1:61221
+2026-12-16 00:30:33,371 INFO netvoice.hub: session 1: Observer granted burst 1
+2026-12-16 00:30:36,364 INFO netvoice.hub: session 1: Observer released burst 1
+2026-12-16 00:31:44,083 INFO netvoice.hub: session 1: Observer granted burst 2
+2026-12-16 00:31:47,072 INFO netvoice.hub: session 1: Observer released burst 2
+2026-12-16 00:32:59,974 INFO netvoice.hub: session 1: Observer granted burst 3
+2026-12-16 00:33:02,966 INFO netvoice.hub: session 1: Observer released burst 3
+2026-12-16 00:34:18,944 INFO netvoice.hub: session 1: Observer granted burst 4
+2026-12-16 00:34:21,940 INFO netvoice.hub: session 1: Observer released burst 4
+2026-12-16 00:34:31,263 INFO netvoice.hub: invitation 1: Observer -> Phone
+2026-12-16 00:34:40,421 INFO netvoice.hub: invitation 1 accepted
+2026-12-16 00:34:40,421 INFO netvoice.hub: direct session 1000: Observer -> Phone
+2026-12-16 00:34:43,802 INFO netvoice.hub: session 1000: Observer granted burst 5
+2026-12-16 00:34:46,797 INFO netvoice.hub: session 1000: Observer released burst 5
+2026-12-16 00:37:38,520 INFO netvoice.hub: session 1000: Observer granted burst 6
+2026-12-16 00:37:41,516 INFO netvoice.hub: session 1000: Observer released burst 6
+2026-12-16 00:40:17,718 INFO netvoice.hub: session 1000: Observer granted burst 7
+2026-12-16 00:40:20,701 INFO netvoice.hub: session 1000: Observer released burst 7
+2026-12-16 00:42:57,020 INFO netvoice.hub: session 1000: Observer granted burst 8
+2026-12-16 00:43:00,014 INFO netvoice.hub: session 1000: Observer released burst 8
+2026-12-16 00:45:36,337 INFO netvoice.hub: session 1000: Observer granted burst 9
+2026-12-16 00:45:39,323 INFO netvoice.hub: session 1000: Observer released burst 9
+2026-12-16 00:46:18,760 INFO netvoice.hub: session 1000: Phone granted burst 10
+2026-12-16 00:46:22,865 INFO netvoice.hub: session 1000: Phone released burst 10
+2026-12-16 00:46:39,723 INFO netvoice.hub: direct session 1000 closed
+2026-12-16 00:46:39,723 INFO netvoice.hub: client 2 (Phone) returned to General
+2026-12-16 00:46:50,663 INFO netvoice.hub: session 1: Observer granted burst 11
+2026-12-16 00:46:53,647 INFO netvoice.hub: session 1: Observer released burst 11
+2026-12-16 00:47:02,069 INFO netvoice.hub: session 1: Observer granted burst 12
+2026-12-16 00:47:05,064 INFO netvoice.hub: session 1: Observer released burst 12
+2026-12-16 00:47:30,031 INFO netvoice.hub: client 2 (Phone) disconnected (timeout)
+2026-12-16 00:47:34,389 INFO netvoice.hub: client 3 connected as 'Phone'
+2026-12-16 00:47:34,389 INFO netvoice.server: client 3 address ('127.0.0.1', 53201) (TLSv1.3)
+2026-12-16 00:47:34,395 INFO netvoice.hub: client 3 (Phone) voice endpoint 127.0.0.1:49916
+2026-12-16 00:47:35,054 INFO netvoice.hub: session 1: Observer granted burst 13
+2026-12-16 00:47:38,047 INFO netvoice.hub: session 1: Observer released burst 13
+2026-12-16 00:48:00,982 INFO netvoice.hub: session 1: Observer granted burst 14
+2026-12-16 00:48:03,973 INFO netvoice.hub: session 1: Observer released burst 14
+2026-12-16 00:48:16,486 INFO netvoice.hub: session 2: Observer granted burst 15
+2026-12-16 00:48:19,470 INFO netvoice.hub: session 2: Observer released burst 15

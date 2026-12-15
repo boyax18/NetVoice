@@ -1,0 +1,10 @@
+00:56:38 ==== IDENTITY swap: app nv150-normal.apk, genuine k2 server, then rogue expired
+00:56:39 INSTALL nv150-normal.apk: Success; ['versionName=1.5.0']
+00:56:49 bl: Background Listening checked=True
+00:57:00 connect: Phone visible to observer = True; 00:53:29 +  223.0s PEOPLE [('Phone', 2)]; service=running foreground=true
+00:57:35   rogue expired: attempts in 30s = 2 (at first check 1); pid=7067; service=absent foreground=-
+00:57:35   screen: Server identity verification failed: its certificate has expired, or this phone's date and time are wrong. Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+00:57:58   after one manual Connect: +1 attempt(s); screen: Server identity verification failed: its certificate has expired, or this phone's date and time are wrong. Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+00:57:58   rogue log: ["00:57:01 +   0.3s attempt 1 from ('127.0.0.1', 60623): handshake failed: UNEXPECTED_EOF_WHILE_READING", "00:57:02 +   1.4s attempt 2 from ('127.0.0.1', 60624): handshake failed: SSLV3_ALERT_CERTIFICATE_UNKNOWN", "00:57:42 +  42.2s attempt 3 from ('127.0.0.1', 61617): handshake failed: SSLV3_ALERT_CERTIFICATE_UNKNOWN"]
+00:57:58   bytes sent after a completed handshake: []
+00:58:06 ==== IDENTITY swap: app nv150-normal.apk, genuine k2 server, then rogue future

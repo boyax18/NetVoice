@@ -1,0 +1,244 @@
+00:29:26 ==== E1 functional + BLR on 1.5.0 (bc166df debug, normal CA), server bc166df k2
+00:29:26 uninstall: Success
+00:29:28 install -r -g nv150-normal.apk: Success
+00:29:28   installed: ['versionCode=12', 'versionName=1.5.0']
+00:29:39 state: Background Listening checked=False username='e.g. Ana' host='IPv4 address from the server'
+00:29:51 bl: Background Listening checked=True
+00:30:00 state: Background Listening checked=True username='e.g. Ana' host='IPv4 address from the server'
+00:30:14 connect: Phone visible to observer = True; 00:30:14 +   50.0s PEOPLE [('Phone', None)]; service=running foreground=true
+00:30:17 SCREEN after-connect: ['NetVoice', 'Phone · server 10.0.2.2 · TLS 1.3', '⚙', 'Disconnect', '● Secure connection established', 'Background Listening', 'Group channels', 'Tap a group to join. Everyone in the group hears the speaker.', 'General', '0 member(s)', '›', 'Staff', '0 member(s)', '›', 'Trainees', '0 member(s)', '›', 'People', 'Call someone who is idle, or invite someone in a channel or private call.', 'Observer', 'Idle · online', '›']
+00:30:33 join General: 00:30:30 +   65.6s PEOPLE [('Phone', 1)]
+00:30:33 ==== voice foreground
+00:30:39 VOICE: phone udp (sent, recv) before=(0, 0) after=(0, 150); received 150 packets from a 150-frame burst; top: topResumedActivity=ActivityRecord{187102943 u0 com.netvoice.app/.MainActivity t13}
+00:30:40 MIC: appops RECORD_AUDIO: 'Uid mode: RECORD_AUDIO: foreground'; audio recording entries: none
+00:30:42 HOME (Background Listening checked=None)
+00:30:43   top: topResumedActivity=ActivityRecord{8498612 u0 com.google.android.apps.nexuslauncher/.NexusLauncherActivity t2}
+00:30:43   service=running foreground=true; wakelock: ["PARTIAL_WAKE_LOCK                 'NetVoice:BackgroundListening' ACQ=-29s785ms (uid=10238 isFrozen=false isAttributedUidCached=false pid=3275 powerGroupId=0)", '12-16 00:30:13.210 - 10238 (com.netvoice.app) - ACQ NetVoice:BackgroundListening (partial)']
+00:31:43   after Home: stayed visible for 60s = True; observer: 00:30:30 +   65.6s PEOPLE [('Phone', 1)]
+00:31:43 ==== voice after Home
+00:31:50 VOICE: phone udp (sent, recv) before=(0, 150) after=(0, 300); received 150 packets from a 150-frame burst; top: topResumedActivity=ActivityRecord{8498612 u0 com.google.android.apps.nexuslauncher/.NexusLauncherActivity t2}
+00:31:50 MIC: appops RECORD_AUDIO: 'Uid mode: RECORD_AUDIO: foreground'; audio recording entries: none
+00:31:53 RECENTS dismissal
+00:31:59   recents entries for app: 0; MainActivity still listed: False
+00:31:59   process pid=3275; service=running foreground=true; wakelock: ["PARTIAL_WAKE_LOCK                 'NetVoice:BackgroundListening' ACQ=-1m45s630ms LONG (uid=10238 isFrozen=false isAttributedUidCached=false pid=3275 powerGroupId=0)", '12-16 00:30:13.210 - 10238 (com.netvoice.app) - ACQ NetVoice:BackgroundListening (partial)']
+00:32:59   after recents dismissal: stayed visible for 60s = True; observer: 00:30:30 +   65.6s PEOPLE [('Phone', 1)]
+00:32:59 ==== voice after recents dismissal
+00:33:06 VOICE: phone udp (sent, recv) before=(0, 300) after=(0, 450); received 150 packets from a 150-frame burst; top: topResumedActivity=ActivityRecord{8498612 u0 com.google.android.apps.nexuslauncher/.NexusLauncherActivity t2}
+00:33:06 MIC: appops RECORD_AUDIO: 'Uid mode: RECORD_AUDIO: foreground'; audio recording entries: none
+00:33:16 SCREEN OFF + forced Doze
+00:33:18   deviceidle: Now forced in to deep idle mode
+00:33:18   screen: mWakefulness=Asleep; service=running foreground=true; wakelock: ["PARTIAL_WAKE_LOCK                 'NetVoice:BackgroundListening' ACQ=-3m4s707ms LONG (uid=10238 isFrozen=false isAttributedUidCached=false pid=3275 powerGroupId=0)", '12-16 00:30:13.210 - 10238 (com.netvoice.app) - ACQ NetVoice:BackgroundListening (partial)']
+00:34:18   screen off: stayed visible for 60s = True; observer: 00:30:30 +   65.6s PEOPLE [('Phone', 1)]
+00:34:18 ==== voice while screen off + Doze
+00:34:25 VOICE: phone udp (sent, recv) before=(0, 450) after=(0, 600); received 150 packets from a 150-frame burst; top: ?
+00:34:25 MIC: appops RECORD_AUDIO: 'Uid mode: RECORD_AUDIO: foreground'; audio recording entries: none
+00:34:27 WAKE: 00:30:30 +   65.6s PEOPLE [('Phone', 1)]
+00:34:27 ==== background invitation (app behind Home)
+00:34:35 INVITE: notification lines: ['android.title=String (Observer invites you to a private call)']
+00:34:43 ACCEPT: 00:34:40 +  316.0s PEOPLE [('Phone', 1000)]; top: topResumedActivity=ActivityRecord{8498612 u0 com.google.android.apps.nexuslauncher/.NexusLauncherActivity t2}
+00:34:43 ==== voice in private call after accept
+00:34:50 VOICE: phone udp (sent, recv) before=(0, 600) after=(0, 750); received 150 packets from a 150-frame burst; top: topResumedActivity=ActivityRecord{8498612 u0 com.google.android.apps.nexuslauncher/.NexusLauncherActivity t2}
+00:34:50 MIC: appops RECORD_AUDIO: 'Uid mode: RECORD_AUDIO: foreground'; audio recording entries: none
+00:35:04 ==== EXTENDED: Background Listening, screen off + forced Doze, ~10 min, voice every 150 s
+00:35:05 ==== RESOURCES start: pid=3275 cpu_ticks(utime+stime, 100/s)=906 threads=48 fds=142 mem:  TOTAL PSS: 59901 TOTAL RSS: 208388 TOTAL SWAP (KB): 0
+00:35:05 SCREEN OFF + forced Doze
+00:35:07   deviceidle: Now forced in to deep idle mode
+00:35:08   screen: mWakefulness=Asleep; service=running foreground=true; wakelock: ["PARTIAL_WAKE_LOCK                 'NetVoice:BackgroundListening' ACQ=-4m54s233ms LONG (uid=10238 isFrozen=false isAttributedUidCached=false pid=3275 powerGroupId=0)", '12-16 00:30:13.210 - 10238 (com.netvoice.app) - ACQ NetVoice:BackgroundListening (partial)']
+00:37:38   screen off: stayed visible for 150s = True; observer: 00:34:40 +  316.0s PEOPLE [('Phone', 1000)]
+00:37:45 VOICE: phone udp (sent, recv) before=(0, 750) after=(0, 900); received 150 packets from a 150-frame burst; top: ?
+00:37:45 SCREEN OFF + forced Doze
+00:37:47   deviceidle: Now forced in to deep idle mode
+00:37:47   screen: mWakefulness=Asleep; service=running foreground=true; wakelock: ["PARTIAL_WAKE_LOCK                 'NetVoice:BackgroundListening' ACQ=-7m33s397ms LONG (uid=10238 isFrozen=false isAttributedUidCached=false pid=3275 powerGroupId=0)", '12-16 00:30:13.210 - 10238 (com.netvoice.app) - ACQ NetVoice:BackgroundListening (partial)']
+00:40:17   screen off: stayed visible for 150s = True; observer: 00:34:40 +  316.0s PEOPLE [('Phone', 1000)]
+00:40:24 VOICE: phone udp (sent, recv) before=(0, 900) after=(0, 1050); received 150 packets from a 150-frame burst; top: ?
+00:40:24 SCREEN OFF + forced Doze
+00:40:26   deviceidle: Now forced in to deep idle mode
+00:40:26   screen: mWakefulness=Asleep; service=running foreground=true; wakelock: ["PARTIAL_WAKE_LOCK                 'NetVoice:BackgroundListening' ACQ=-10m12s807ms LONG (uid=10238 isFrozen=false isAttributedUidCached=false pid=3275 powerGroupId=0)", '12-16 00:30:13.210 - 10238 (com.netvoice.app) - ACQ NetVoice:BackgroundListening (partial)']
+00:42:56   screen off: stayed visible for 150s = True; observer: 00:34:40 +  316.0s PEOPLE [('Phone', 1000)]
+00:43:03 VOICE: phone udp (sent, recv) before=(0, 1050) after=(0, 1200); received 150 packets from a 150-frame burst; top: ?
+00:43:03 SCREEN OFF + forced Doze
+00:43:05   deviceidle: Now forced in to deep idle mode
+00:43:06   screen: mWakefulness=Asleep; service=running foreground=true; wakelock: ["PARTIAL_WAKE_LOCK                 'NetVoice:BackgroundListening' ACQ=-12m52s107ms LONG (uid=10238 isFrozen=false isAttributedUidCached=false pid=3275 powerGroupId=0)", '12-16 00:30:13.210 - 10238 (com.netvoice.app) - ACQ NetVoice:BackgroundListening (partial)']
+00:45:36   screen off: stayed visible for 150s = True; observer: 00:34:40 +  316.0s PEOPLE [('Phone', 1000)]
+00:45:42 VOICE: phone udp (sent, recv) before=(0, 1200) after=(0, 1350); received 150 packets from a 150-frame burst; top: ?
+00:45:44 ==== RESOURCES end: pid=3275 cpu_ticks(utime+stime, 100/s)=1119 threads=49 fds=147 mem:  TOTAL PSS: 56250 TOTAL RSS: 205008 TOTAL SWAP (KB): 0
+00:45:45 MIC: appops RECORD_AUDIO: 'Uid mode: RECORD_AUDIO: foreground'; audio recording entries: none
+00:45:47 WAKE: 00:34:40 +  316.0s PEOPLE [('Phone', 1000)]
+00:45:47 ==== EXTENDED done
+00:46:00 SCREEN in-call: []
+00:46:18 ==== PTT from phone (hold 4 s) + floor contention from observer
+00:46:20 MIC: appops RECORD_AUDIO: 'Uid mode: RECORD_AUDIO: foreground\nRECORD_AUDIO: allow; time=+1s263ms ago (running)'; audio recording entries: none
+00:46:26 MIC: appops RECORD_AUDIO: 'Uid mode: RECORD_AUDIO: foreground\nRECORD_AUDIO: allow; time=+7s267ms ago; duration=+3s999ms'; audio recording entries: none
+00:46:26 LOGCAT 'diag udp': 41 lines; last: ['12-16 00:45:38.860 I/NetVoice( 3275): diag udp sent=0 recv=1350 rejected=0 auth_failed=0 replay=0 epoch=0 registered=true jitter[received=1350 played=1350 concealed=0 late=0 duplicate=0 staleBurst=0 overflow=0 latencyTrim=0 skipped=0]', '12-16 00:46:18.977 I/NetVoice( 3275): diag udp sent=41 recv=1350 rejected=0 auth_failed=0 replay=0 epoch=0 registered=true jitter[received=1350 played=1350 concealed=0 late=0 duplicate=0 staleBurst=0 overflow=0 latencyTrim=0 skipped=0]', '12-16 00:46:19.979 I/NetVoice( 3275): diag udp sent=91 recv=1350 rejected=0 auth_failed=0 replay=0 epoch=0 registered=true jitter[received=1350 played=1350 concealed=0 late=0 duplicate=0 staleBurst=0 overflow=0 latencyTrim=0 skipped=0]', '12-16 00:46:20.980 I/NetVoice( 3275): diag udp sent=141 recv=1350 rejected=0 auth_failed=0 replay=0 epoch=0 registered=true jitter[received=1350 played=1350 concealed=0 late=0 duplicate=0 staleBurst=0 overflow=0 latencyTrim=0 skipped=0]', '12-16 00:46:21.984 I/NetVoice( 3275): diag udp sent=192 recv=1350 rejected=0 auth_failed=0 replay=0 epoch=0 registered=true jitter[received=1350 played=1350 concealed=0 late=0 duplicate=0 staleBurst=0 overflow=0 latencyTrim=0 skipped=0]', '12-16 00:46:22.988 I/NetVoice( 3275): diag udp sent=197 recv=1350 rejected=0 auth_failed=0 replay=0 epoch=0 registered=true jitter[received=1350 played=1350 concealed=0 late=0 duplicate=0 staleBurst=0 overflow=0 latencyTrim=0 skipped=0]']
+00:46:35 ==== session switching: end call, General, then Staff
+00:46:40 END CALL: 00:46:39 + 1035.3s PEOPLE [('Phone', 1)]
+00:46:50 join General: 00:46:39 + 1035.3s PEOPLE [('Phone', 1)]
+00:46:57 VOICE: phone udp (sent, recv) before=(197, 1350) after=(197, 1500); received 150 packets from a 150-frame burst; top: topResumedActivity=ActivityRecord{112381054 u0 com.netvoice.app/.MainActivity t14}
+00:47:01 join: Staff not found
+00:47:08 VOICE: phone udp (sent, recv) before=(197, 1500) after=(197, 1650); received 150 packets from a 150-frame burst; top: topResumedActivity=ActivityRecord{112381054 u0 com.netvoice.app/.MainActivity t14}
+00:47:16 join General: 00:46:39 + 1035.3s PEOPLE [('Phone', 1)]
+00:47:16 ==== Wi-Fi loss (app in background)
+00:47:16 WIFI OFF
+00:47:30   Phone removed after Wi-Fi loss within 60s = True; 00:47:30 + 1085.6s PEOPLE []
+00:47:34 WIFI ON: Phone visible again within 60s = True; 00:47:34 + 1089.9s PEOPLE [('Phone', 1)]; service=running foreground=true
+00:47:41 VOICE: phone udp (sent, recv) before=(197, 1650) after=(0, 150); received -1500 packets from a 150-frame burst; top: topResumedActivity=ActivityRecord{8498612 u0 com.google.android.apps.nexuslauncher/.NexusLauncherActivity t2}
+00:47:49 ==== session switching retry: General -> Staff via Channels
+00:47:57 Staff entry found=True
+00:48:00 after Staff: observer sees 00:47:57 + 1113.3s PEOPLE [('Phone', 2)]
+00:48:07 VOICE: phone udp (sent, recv) before=(0, 150) after=(0, 150); received 0 packets from a 150-frame burst; top: topResumedActivity=ActivityRecord{112381054 u0 com.netvoice.app/.MainActivity t14}
+00:48:09 SCREEN staff: ['◀ Channels', '● Secure connection established', 'Staff', 'Group channel · 1 member(s)', 'Members: Phone (you)', 'Channel clear', 'HOLD\nTO TALK', 'Encrypted voice link ready · max 60 s per turn', 'Leave channel']
+00:48:22 VOICE: phone udp (sent, recv) before=(0, 150) after=(0, 300); received 150 packets from a 150-frame burst; top: topResumedActivity=ActivityRecord{112381054 u0 com.netvoice.app/.MainActivity t14}
+00:48:28 ==== SERVER RESTART: stopping server
+00:48:55 SCREEN server down: ['NetVoice', 'Offline Wi-Fi Walkie-Talkie', 'Username', 'Phone', 'Server IP address', '10.0.2.2', 'Connect now', 'Cancel reconnect', 'Background Listening', 'Reconnecting…', 'Connection lost. Connection refused by 10.0.2.2. Check that NetVoice is running at this IP on TCP port 6000. Retrying (attempt 5)… You can enter the latest server IP below.', 'Wi-Fi · this phone is 10.0.2.16', "Works without internet or mobile data. The phone and the NetVoice server must be on the same local network (or routed local networks). The connection to the server is encrypted and the server's identity is checked. The server itself can hear all voice: this is not end-to-end encryption.", '⚙  Settings and application updates\nNetVoice is up to date']
+00:49:00 ==== SERVER RESTART: starting server again
+00:49:12 SCREEN after-restart: ['◀ Channels', '● Secure connection established', 'Staff', 'Group channel · 1 member(s)', 'Members: Phone (you)', 'Channel clear', 'HOLD\nTO TALK', 'Encrypted voice link ready · max 60 s per turn', 'Leave channel']
+00:49:19 join: General not found
+00:49:25 VOICE: phone udp (sent, recv) before=(0, 0) after=(0, 0); received 0 packets from a 150-frame burst; top: topResumedActivity=ActivityRecord{112381054 u0 com.netvoice.app/.MainActivity t14}
+00:49:39 ==== observer harness fix: restarted observer replayed old commands (00:49:07-00:49:30, incl. 'call Phone'); fixed in observer2.py, observer restarted
+00:49:50 ==== after server restart: phone kept Staff? voice in Staff
+00:49:59 VOICE: phone udp (sent, recv) before=(0, 0) after=(0, 150); received 150 packets from a 150-frame burst; top: topResumedActivity=ActivityRecord{112381054 u0 com.netvoice.app/.MainActivity t14}
+00:50:08 ==== manual disconnect
+00:50:19 DISCONNECT: Phone removed = True; 00:50:18 +   32.1s PEOPLE []; service=absent foreground=-; wakelock: ['12-16 00:30:13.210 - 10238 (com.netvoice.app) - ACQ NetVoice:BackgroundListening (partial)', '12-16 00:50:18.048 - 10238 (com.netvoice.app) - REL NetVoice:BackgroundListening']
+00:50:20 MIC: appops RECORD_AUDIO: 'Uid mode: RECORD_AUDIO: foreground\nRECORD_AUDIO: allow; time=+4m1s143ms ago; duration=+3s999ms'; audio recording entries: none
+00:50:20 ==== reconnect then force-stop
+00:50:29 connect: Phone visible to observer = True; 00:50:29 +   42.8s PEOPLE [('Phone', None)]; service=running foreground=true
+00:50:30 FORCE-STOP: Phone removed = True; 00:50:30 +   43.4s PEOPLE []; service=absent foreground=-
+00:50:31 LOGCAT 'NetVoice': 227 lines; last: ['12-16 00:49:55.304 I/NetVoice( 3275): diag udp sent=0 recv=150 rejected=0 auth_failed=0 replay=0 epoch=0 registered=true jitter[received=2100 played=2100 concealed=0 late=0 duplicate=0 staleBurst=0 overflow=0 latencyTrim=0 skipped=0]', "12-16 00:49:58.586 I/adbd    (  527): adbd service requested 'shell,v2,TERM=xterm-256color:export ANDROID_LOG_TAGS=''; exec logcat '-d' '-s' 'NetVoice:I''", '12-16 00:50:28.235 I/NetVoice( 3275): connecting to 10.0.2.2:6000 on Wi-Fi 102', '12-16 00:50:28.235 I/ActivityManager(  684): Background started FGS: Allowed [callingPackage: com.netvoice.app; callingUid: 10238; uidState: TOP ; uidBFSL: [BFSL]; BFGS denied: false; intent: Intent { xflg=0x4 cmp=com.netvoice.app/.NetVoiceService (has extras) }; code:PROC_STATE_TOP; tempAllowListReason:<null>; allowWiu:12; targetSdkVersion:37; callerTargetSdkVersion:37; startForegroundCount:0; bindFromPackage:null; isBindService:false]', '12-16 00:50:28.757 I/NetVoice( 3275): secure channel TLSv1.3 TLS_AES_256_GCM_SHA384', '12-16 00:50:28.761 I/NetVoice( 3275): welcome: client_id=4 floor=session voice epoch 0']
+00:50:31 ==== relaunch after force-stop; then revoke notifications (BL on, app in background)
+00:50:41 connect: Phone visible to observer = True; 00:50:41 +   54.3s PEOPLE [('Phone', None)]; service=running foreground=true
+00:50:42 POST_NOTIFICATIONS revoke: 0 granted entries
+00:50:46 after revoke: pid=none; service=absent foreground=-; observer: 00:50:42 +   56.0s PEOPLE []; visible after 20 s = False
+00:50:47 POST_NOTIFICATIONS grant: 1 granted entries
+00:50:54 ==== BL on, Notifications DENIED before connecting, then Home 60 s, voice, invite
+00:50:54 POST_NOTIFICATIONS revoke: 0 granted entries
+00:51:04 connect: Phone visible to observer = True; 00:51:04 +   77.6s PEOPLE [('Phone', None)]; service=running foreground=true
+00:51:07 SCREEN notif-denied: ['NetVoice', 'Phone · server 10.0.2.2 · TLS 1.3', '⚙', 'Disconnect', '● Secure connection established', 'Background Listening', 'Group channels', 'Tap a group to join. Everyone in the group hears the speaker.', 'General', '0 member(s)', '›', 'Staff', '1 member(s)', '›', 'Trainees', '0 member(s)', '›', 'People', 'Call someone who is idle, or invite someone in a channel or private call.', 'Observer', 'In Staff', '›']
+00:51:09 HOME (Background Listening checked=True)
+00:51:10   top: topResumedActivity=ActivityRecord{8498612 u0 com.google.android.apps.nexuslauncher/.NexusLauncherActivity t2}
+00:51:10   service=running foreground=true; wakelock: ["PARTIAL_WAKE_LOCK                 'NetVoice:BackgroundListening' ACQ=-6s680ms (uid=10238 isFrozen=false isAttributedUidCached=false pid=6177 powerGroupId=0)", '12-16 00:30:13.210 - 10238 (com.netvoice.app) - ACQ NetVoice:BackgroundListening (partial)', '12-16 00:50:18.048 - 10238 (com.netvoice.app) - REL NetVoice:BackgroundListening', '12-16 00:50:28.260 - 10238 (com.netvoice.app) - ACQ NetVoice:BackgroundListening (partial)', '12-16 00:50:29.380 - 10238 (com.netvoice.app) - REL NetVoice:BackgroundListening', '12-16 00:50:39.794 - 10238 (com.netvoice.app) - ACQ NetVoice:BackgroundListening (partial)', '12-16 00:50:42.020 - 10238 (com.netvoice.app) - REL NetVoice:BackgroundListening', '12-16 00:51:03.033 - 10238 (com.netvoice.app) - ACQ NetVoice:BackgroundListening (partial)']
+00:52:10   after Home: stayed visible for 60s = True; observer: 00:51:04 +   77.6s PEOPLE [('Phone', None)]
+00:52:17 VOICE: phone udp (sent, recv) before=(0, 0) after=(0, 0); received 0 packets from a 150-frame burst; top: topResumedActivity=ActivityRecord{8498612 u0 com.google.android.apps.nexuslauncher/.NexusLauncherActivity t2}
+00:52:22 INVITE: notification lines: none
+00:52:22 POST_NOTIFICATIONS grant: 1 granted entries
+00:52:31 state: Background Listening checked=None username=None host=None
+00:52:39 SCREEN now: ['◀ Channels', '● Secure connection established', 'Observer ↔ Phone', 'Private call (one-to-one)', 'Members: Observer, Phone (you)', 'Channel clear', 'HOLD\nTO TALK', 'Encrypted voice link ready · max 60 s per turn', 'Private call: Observer ↔ Phone', 'End private call']
+00:52:48 ==== invitation with Notifications denied: phone in Staff behind Home, observer in General calls
+00:53:02 phone in Staff: 00:52:59 +  193.3s PEOPLE [('Phone', 2)]
+00:53:06 POST_NOTIFICATIONS revoke: 0 granted entries
+00:53:08 after revoke while connected: pid=none; 00:53:06 +  199.6s PEOPLE []
+00:53:24 connect: Phone visible to observer = True; 00:53:24 +  217.6s PEOPLE [('Phone', None)]; service=running foreground=true
+00:53:32 phone in Staff (notifications denied): 00:53:29 +  223.0s PEOPLE [('Phone', 2)]
+00:53:40 VOICE: phone udp (sent, recv) before=(0, 0) after=(0, 150); received 150 packets from a 150-frame burst; top: topResumedActivity=ActivityRecord{8498612 u0 com.google.android.apps.nexuslauncher/.NexusLauncherActivity t2}
+00:53:47 INVITE: notification lines: none
+00:53:47 LOGCAT 'invite': 0 lines; last: []
+00:53:47 phone after 5 s: pid=6613; service=running foreground=true; observer: 00:53:29 +  223.0s PEOPLE [('Phone', 2)]
+00:53:50 SCREEN open-app-during-invite: []
+00:53:59 SCREEN in-app during invite (notifications denied): ['◀ Channels', '● Secure connection established', '📞 Observer invites you to a private call', 'Your current conversation can continue. The invitation expires after 29 s.', 'Accept', 'Decline', 'Staff', 'Group channel · 1 member(s)', 'Members: Phone (you)', 'Channel clear', 'HOLD\nTO TALK', 'Encrypted voice link ready · max 60 s per turn', 'Leave channel']
+00:53:59 POST_NOTIFICATIONS grant: 1 granted entries
+00:54:09 invite UI: ['📞 Observer invites you to a private call', 'Your current conversation can continue. The invitation expires after 29 s.']
+00:54:15 invite UI: ['You missed a private call invitation from Observer.']
+00:54:21 invite UI: ['You missed a private call invitation from Observer.']
+00:54:27 invite UI: ['You missed a private call invitation from Observer.']
+00:56:38 ==== IDENTITY swap: app nv150-normal.apk, genuine k2 server, then rogue expired
+00:56:39 INSTALL nv150-normal.apk: Success; ['versionName=1.5.0']
+00:56:49 bl: Background Listening checked=True
+00:57:00 connect: Phone visible to observer = True; 00:53:29 +  223.0s PEOPLE [('Phone', 2)]; service=running foreground=true
+00:57:35   rogue expired: attempts in 30s = 2 (at first check 1); pid=7067; service=absent foreground=-
+00:57:35   screen: Server identity verification failed: its certificate has expired, or this phone's date and time are wrong. Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+00:57:58   after one manual Connect: +1 attempt(s); screen: Server identity verification failed: its certificate has expired, or this phone's date and time are wrong. Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+00:57:58   rogue log: ["00:57:01 +   0.3s attempt 1 from ('127.0.0.1', 60623): handshake failed: UNEXPECTED_EOF_WHILE_READING", "00:57:02 +   1.4s attempt 2 from ('127.0.0.1', 60624): handshake failed: SSLV3_ALERT_CERTIFICATE_UNKNOWN", "00:57:42 +  42.2s attempt 3 from ('127.0.0.1', 61617): handshake failed: SSLV3_ALERT_CERTIFICATE_UNKNOWN"]
+00:57:58   bytes sent after a completed handshake: []
+00:58:06 ==== IDENTITY swap: app nv150-normal.apk, genuine k2 server, then rogue future
+00:58:25 ==== identity matrix restarted after harness fix (stale observer check, probe counted as attempt)
+00:58:31 ==== IDENTITY swap: app nv150-normal.apk, genuine k2 server, then rogue expired
+00:58:32 INSTALL nv150-normal.apk: Success; ['versionName=1.5.0']
+00:58:41 bl: Background Listening checked=True
+00:58:56   genuine server: Phone connected = True; app: ● Secure connection established
+00:59:32   rogue expired: attempts in 30s = 1 (at first check 0); pid=7536; service=absent foreground=-
+00:59:32   screen: Server identity verification failed: its certificate has expired, or this phone's date and time are wrong. Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+00:59:54   after one manual Connect: +1 attempt(s); screen: Server identity verification failed: its certificate has expired, or this phone's date and time are wrong. Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+00:59:54   rogue log: ["00:58:57 +   0.3s attempt 1 from ('127.0.0.1', 51973): handshake failed: UNEXPECTED_EOF_WHILE_READING", "00:58:58 +   1.4s attempt 2 from ('127.0.0.1', 51974): handshake failed: SSLV3_ALERT_CERTIFICATE_UNKNOWN", "00:59:39 +  42.6s attempt 3 from ('127.0.0.1', 52031): handshake failed: SSLV3_ALERT_CERTIFICATE_UNKNOWN"]
+00:59:54   bytes sent after a completed handshake: []
+01:00:03 ==== IDENTITY swap: app nv150-normal.apk, genuine k2 server, then rogue future
+01:00:18   genuine server: Phone connected = True; app: ● Secure connection established
+01:00:54   rogue future: attempts in 30s = 1 (at first check 0); pid=7536; service=absent foreground=-
+01:00:54   screen: Server identity verification failed: its certificate is not valid yet (check this phone's date and time). Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+01:01:16   after one manual Connect: +1 attempt(s); screen: Server identity verification failed: its certificate is not valid yet (check this phone's date and time). Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+01:01:16   rogue log: ["01:00:18 +   0.4s attempt 1 from ('127.0.0.1', 56201): handshake failed: UNEXPECTED_EOF_WHILE_READING", "01:00:20 +   1.4s attempt 2 from ('127.0.0.1', 56204): handshake failed: SSLV3_ALERT_CERTIFICATE_UNKNOWN", "01:01:01 +  42.6s attempt 3 from ('127.0.0.1', 49723): handshake failed: SSLV3_ALERT_CERTIFICATE_UNKNOWN"]
+01:01:16   bytes sent after a completed handshake: []
+01:01:25 ==== IDENTITY swap: app nv150-normal.apk, genuine k2 server, then rogue wrongip
+01:01:42   genuine server: Phone connected = True; app: ● Secure connection established
+01:02:18   rogue wrongip: attempts in 30s = 1 (at first check 0); pid=7536; service=absent foreground=-
+01:02:18   screen: Server identity verification failed: its certificate is not issued for the address 10.0.2.2. Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+01:02:40   after one manual Connect: +1 attempt(s); screen: Server identity verification failed: its certificate is not issued for the address 10.0.2.2. Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+01:02:40   rogue log: ["01:01:43 +   0.3s attempt 1 from ('127.0.0.1', 52909): handshake failed: UNEXPECTED_EOF_WHILE_READING", "01:01:44 +   1.4s attempt 2 from ('127.0.0.1', 52910): handshake failed: SSLV3_ALERT_CERTIFICATE_UNKNOWN", "01:02:25 +  42.6s attempt 3 from ('127.0.0.1', 57214): handshake failed: SSLV3_ALERT_CERTIFICATE_UNKNOWN"]
+01:02:40   bytes sent after a completed handshake: []
+01:02:49 ==== IDENTITY swap: app nv150-normal.apk, genuine k2 server, then rogue noeku
+01:03:05   genuine server: Phone connected = True; app: ● Secure connection established
+01:03:40   rogue noeku: attempts in 30s = 1 (at first check 0); pid=7536; service=absent foreground=-
+01:03:40   screen: Server identity verification failed: it is not a trusted NetVoice server. Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+01:04:02   after one manual Connect: +1 attempt(s); screen: Server identity verification failed: it is not a trusted NetVoice server. Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+01:04:02   rogue log: ["01:03:05 +   0.4s attempt 1 from ('127.0.0.1', 54918): handshake failed: UNEXPECTED_EOF_WHILE_READING", "01:03:06 +   1.4s attempt 2 from ('127.0.0.1', 54920): handshake failed: SSLV3_ALERT_CERTIFICATE_UNKNOWN", "01:03:47 +  42.7s attempt 3 from ('127.0.0.1', 54984): handshake failed: SSLV3_ALERT_CERTIFICATE_UNKNOWN"]
+01:04:02   bytes sent after a completed handshake: []
+01:04:12 ==== IDENTITY swap: app nv150-normal.apk, genuine k2 server, then rogue untrusted
+01:04:29   genuine server: Phone connected = True; app: ● Secure connection established
+01:05:05   rogue untrusted: attempts in 30s = 1 (at first check 0); pid=7536; service=absent foreground=-
+01:05:05   screen: Server identity verification failed: it is not a trusted NetVoice server. Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+01:05:27   after one manual Connect: +1 attempt(s); screen: Server identity verification failed: it is not a trusted NetVoice server. Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+01:05:27   rogue log: ["01:04:30 +   0.3s attempt 1 from ('127.0.0.1', 58080): handshake failed: UNEXPECTED_EOF_WHILE_READING", "01:04:31 +   1.4s attempt 2 from ('127.0.0.1', 58082): handshake failed: SSLV3_ALERT_CERTIFICATE_UNKNOWN", "01:05:12 +  42.8s attempt 3 from ('127.0.0.1', 58383): handshake failed: SSLV3_ALERT_CERTIFICATE_UNKNOWN"]
+01:05:27   bytes sent after a completed handshake: []
+01:05:36 ==== IDENTITY swap: app nv150-normal.apk, genuine k2 server, then old v1.3.0
+01:05:51   genuine server: Phone connected = True; app: ● Secure connection established
+01:06:27   old v1.3.0: attempts in 30s = 1 (at first check 0); pid=7536; service=absent foreground=-
+01:06:27   screen: Incompatible server version: the server at 10.0.2.2 does not use the encrypted protocol of NetVoice 1.5.0. The server must be updated to NetVoice 1.5.0 or later.
+01:06:49   after one manual Connect: +1 attempt(s); screen: Incompatible server version: the server at 10.0.2.2 does not use the encrypted protocol of NetVoice 1.5.0. The server must be updated to NetVoice 1.5.0 or later.
+01:06:58 ==== IDENTITY swap: app nv150-denied-k1.apk, genuine k2 server, then server k1-a
+01:07:00 INSTALL nv150-denied-k1.apk: Success; ['versionName=1.5.0']
+01:07:09 bl: Background Listening checked=True
+01:07:27   genuine server: Phone connected = True; app: ● Secure connection established
+01:08:03   server k1-a: attempts in 30s = 1 (at first check 0); pid=9386; service=absent foreground=-
+01:08:03   screen: Server identity verification failed: its key has been withdrawn by the NetVoice administrator. Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+01:08:26   after one manual Connect: +1 attempt(s); screen: Server identity verification failed: its key has been withdrawn by the NetVoice administrator. Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+01:08:35 ==== IDENTITY swap: app nv150-denied-k1.apk, genuine k2 server, then server k1-b
+01:08:50   genuine server: Phone connected = True; app: ● Secure connection established
+01:09:25   server k1-b: attempts in 30s = 1 (at first check 0); pid=9386; service=absent foreground=-
+01:09:25   screen: Server identity verification failed: its key has been withdrawn by the NetVoice administrator. Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+01:09:48   after one manual Connect: +1 attempt(s); screen: Server identity verification failed: its key has been withdrawn by the NetVoice administrator. Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+01:09:57 ==== IDENTITY fresh: app nv150-denied-ca.apk against genuine 1.5.0 server (k2) with the CA withdrawn in the build
+01:09:57 INSTALL nv150-denied-ca.apk: Success; ['versionName=1.5.0']
+01:10:07 bl: Background Listening checked=True
+01:10:33   first Connect: attempts=1; screen: Server identity verification failed: this NetVoice build has no trusted server certificate authority. Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+01:11:03   after 30s: attempts=1; screen: Server identity verification failed: this NetVoice build has no trusted server certificate authority. Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+01:11:12 ==== IDENTITY fresh: app nv150-normal.apk against 1.5.0 server with k1-a on the normal build (k1 not withdrawn there)
+01:11:13 INSTALL nv150-normal.apk: Success; ['versionName=1.5.0']
+01:11:22 bl: Background Listening checked=True
+01:11:49   first Connect: attempts=1; screen: ● Secure connection established
+01:12:18   after 30s: attempts=4; screen: ● Secure connection established
+01:12:30 ==== IDENTITY fresh: app netvoice-1.4.0.apk against genuine 1.5.0 server (k2): published 1.4.0 app
+01:12:30   install -r failed (adb.exe: failed to install C:/Users/ronal/AppData/Local/Temp/claude/s/167286474567/scratchpad/verify/apks-bc166df\netvoice-1.4.0.apk: Failure [INSTALL_FAILED_VERSION_DOWNGRADE: Downgrade detected: Update version code 11 is older than current 12]); uninstalling first
+01:12:32 INSTALL netvoice-1.4.0.apk: Success; ['versionName=1.4.0']
+01:12:44 bl: Background Listening checked=True
+01:13:12   first Connect: attempts=0; screen: (no status line) ['NetVoice', 'Offline Wi-Fi Walkie-Talkie', 'Username', 'e.g. Ana', 'Server IP address', 'IPv4 address from the server']
+01:13:41   after 30s: attempts=0; screen: (no status line) ['NetVoice', 'Offline Wi-Fi Walkie-Talkie', 'Username', 'e.g. Ana', 'Server IP address', 'IPv4 address from the server']
+01:13:50 ==== IDENTITY matrix done
+01:14:31 ==== identity matrix: rerun of normal-k1, noekuext, app-1.4.0 after harness fixes (forwarder 5 s read timeout; empty form after uninstall)
+01:14:32 ==== IDENTITY swap: app nv150-normal.apk, genuine k2 server, then rogue noekuext
+01:14:32   install -r failed (adb.exe: failed to install C:/Users/ronal/AppData/Local/Temp/claude/s/167286474567/scratchpad/verify/apks-bc166df\nv150-normal.apk: Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: Existing package com.netvoice.app signatures do not match newer version; ignoring!]); uninstalling first
+01:14:33 INSTALL nv150-normal.apk: Success; ['versionName=1.5.0']
+01:14:45 bl: Background Listening checked=True
+01:15:08   genuine server: Phone connected = True; app: ● Secure connection established
+01:15:44   rogue noekuext: attempts in 30s = 1 (at first check 0); pid=11506; service=absent foreground=-
+01:15:44   screen: Server identity verification failed: its certificate is not a NetVoice server certificate. Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+01:16:10   after one manual Connect: +1 attempt(s); screen: Server identity verification failed: its certificate is not a NetVoice server certificate. Your username was not sent. Check the server IP address or ask the NetVoice administrator.
+01:16:10   rogue log: ["01:15:09 +   0.4s attempt 1 from ('127.0.0.1', 63748): handshake failed: UNEXPECTED_EOF_WHILE_READING", "01:15:10 +   1.4s attempt 2 from ('127.0.0.1', 63754): handshake failed: SSLV3_ALERT_CERTIFICATE_UNKNOWN", "01:15:55 +  46.8s attempt 3 from ('127.0.0.1', 57660): handshake failed: SSLV3_ALERT_CERTIFICATE_UNKNOWN"]
+01:16:10   bytes sent after a completed handshake: []
+01:16:19 ==== IDENTITY fresh: app nv150-normal.apk against 1.5.0 server with k1-a on the normal build (k1 not withdrawn there)
+01:16:50   first Connect: attempts=1; screen: ● Secure connection established
+01:17:19   after 30s: attempts=1; screen: ● Secure connection established
+01:17:31 ==== IDENTITY fresh: app netvoice-1.4.0.apk against genuine 1.5.0 server (k2): published 1.4.0 app
+01:17:31   install -r failed (adb.exe: failed to install C:/Users/ronal/AppData/Local/Temp/claude/s/167286474567/scratchpad/verify/apks-bc166df\netvoice-1.4.0.apk: Failure [INSTALL_FAILED_VERSION_DOWNGRADE: Downgrade detected: Update version code 11 is older than current 12]); uninstalling first
+01:17:33 INSTALL netvoice-1.4.0.apk: Success; ['versionName=1.4.0']
+01:17:46 bl: Background Listening checked=True
+01:18:21   first Connect: attempts=1; screen: This app version does not match the server version.
+01:18:50   after 30s: attempts=1; screen: This app version does not match the server version.
+01:18:59 ==== IDENTITY matrix done
