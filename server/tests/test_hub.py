@@ -4,7 +4,20 @@ from typing import Any
 
 import support
 from netvoice.hub import ReplayWindow, TokenBucket
-from netvoice.protocol import PT_AUDIO, PT_REGISTER, PT_REGISTER_ACK, decode_audio_inner, encode_header
+from netvoice.protocol import (
+    PT_AUDIO,
+    PT_CHALLENGE,
+    PT_REGISTER,
+    PT_REGISTER_ACK,
+    decode_audio_inner,
+    decode_header,
+    encode_header,
+)
+
+
+def _number(datagram: bytes) -> int:
+    """The packet number in a datagram's header."""
+    return int.from_bytes(datagram[8:16], "big")
 
 HubHarness = support.HubHarness
 
@@ -144,12 +157,21 @@ class UdpTests(unittest.TestCase):
         d = self.h.connect("Dee", udp=False)
         register = self.h.sealed_register(d)
         self.h.hub.datagram(register, ("1.2.3.4", 5555))
+        self.assertIsNone(d.udp_addr)  # an authentic REGISTER alone does not set the endpoint
+        echoed, value = self.h.challenge_to(d, ("1.2.3.4", 5555))
+        self.assertEqual(echoed, _number(register))
+        self.h.hub.datagram(self.h.sealed_response(d, value), ("1.2.3.4", 5555))
         self.assertEqual(d.udp_addr, ("1.2.3.4", 5555))
-        self.assertEqual(self.h.datagrams[-1][1], ("1.2.3.4", 5555))
         ack_type, inner = self.h.keys[d.id].open(self.h.datagrams[-1][0])
         self.assertEqual(ack_type, PT_REGISTER_ACK)
-        self.assertEqual(int.from_bytes(inner, "big"), int.from_bytes(register[8:16], "big"))  # echoes the REGISTER
-        self.h.hub.datagram(self.h.sealed_register(d), ("1.2.3.4", 6666))  # NAT rebinding: fresh, authenticated
+        self.assertEqual(int.from_bytes(inner, "big"), _number(register))  # echoes the REGISTER
+        self.h.clear()
+        keepalive = self.h.sealed_register(d)
+        self.h.hub.datagram(keepalive, ("1.2.3.4", 5555))  # from the validated endpoint: acknowledged at once
+        [(data, to)] = self.h.datagrams
+        self.assertEqual((self.h.keys[d.id].open(data), to), ((PT_REGISTER_ACK, _number(keepalive).to_bytes(8, "big")),
+                                                               ("1.2.3.4", 5555)))
+        self.h.register(d, ("1.2.3.4", 6666))  # NAT rebinding: the new address answers its own challenge
         self.assertEqual(d.udp_addr, ("1.2.3.4", 6666))
 
     def test_register_rejected_without_the_clients_key(self) -> None:
@@ -158,17 +180,101 @@ class UdpTests(unittest.TestCase):
         genuine = self.h.sealed_register(d)
         forged_tag = genuine[:-1] + bytes([genuine[-1] ^ 1])
         unknown_key = encode_header(PT_REGISTER, 0x0BADF00D, 0) + bytes(16)
-        replay_target = self.h.sealed_register(d)
         self.h.hub.datagram(forged_tag, ("1.2.3.4", 1))
         self.h.hub.datagram(unknown_key, ("1.2.3.4", 1))
+        self.assertEqual(self.h.datagrams, [])  # not even a challenge
         self.assertIsNone(d.udp_addr)
-        self.h.hub.datagram(replay_target, ("1.2.3.4", 2))
+        self.h.register(d, ("1.2.3.4", 2))
         self.assertEqual(d.udp_addr, ("1.2.3.4", 2))
+        self.h.clear()
+        replay_target = self.h.sealed_register(d)
+        self.h.hub.datagram(replay_target, ("1.2.3.4", 2))
         self.h.hub.datagram(replay_target, ("6.6.6.6", 9))  # a captured REGISTER replayed from elsewhere
         self.assertEqual(d.udp_addr, ("1.2.3.4", 2))
-        self.assertEqual(len(self.h.datagrams), 1)  # one REGISTER_ACK, for the genuine registration only
+        self.assertEqual([to for _, to in self.h.datagrams], [("1.2.3.4", 2)])  # one ACK; no challenge for the replay
         stats = self.h.hub.stats
         self.assertEqual((stats["udp_auth_failed"], stats["udp_unknown_key"], stats["udp_replay"]), (1, 1, 1))
+
+    def test_copied_register_cannot_move_the_endpoint(self) -> None:
+        """S-UDP-10: a copy of a fresh REGISTER that reaches the server first from another address."""
+        home, elsewhere = self.a.udp_addr, ("6.6.6.6", 9)
+        fresh = self.h.sealed_register(self.a)
+        self.h.hub.datagram(fresh, elsewhere)  # the copy wins the race
+        self.h.hub.datagram(fresh, home)  # the original arrives second: a replay
+        self.assertEqual(self.a.udp_addr, home)
+        sent = {to: decode_header(data).type for data, to in self.h.datagrams}
+        self.assertEqual(sent, {elsewhere: PT_CHALLENGE, home: PT_CHALLENGE})  # the candidate and the probe
+        self.h.hub.datagram(self.h.sealed_audio(self.a, 1, self.burst, 0), home)  # voice keeps flowing meanwhile
+        self.assertEqual(len(self.h.received_audio(self.b)), 1)
+        _, probe = self.h.challenge_to(self.a, home)
+        self.h.hub.datagram(self.h.sealed_response(self.a, probe), home)  # the phone answers the probe
+        self.assertEqual(self.a.udp_addr, home)
+        self.assertEqual(self.h.received_acks(self.a), [_number(fresh)])  # the phone still gets its ACK
+        _, value = self.h.challenge_to(self.a, elsewhere)
+        self.h.hub.datagram(self.h.sealed_response(self.a, value), elsewhere)  # too late: the candidate was abandoned
+        self.assertEqual(self.a.udp_addr, home)
+        stats = self.h.hub.stats
+        self.assertEqual((stats["udp_endpoint_kept"], stats["udp_response_unexpected"]), (1, 1))
+
+    def test_relayed_challenge_answer_returns_to_the_validated_endpoint(self) -> None:
+        """An attacker that relays the challenge to the phone and its answer back cannot keep the endpoint."""
+        home, relay = self.a.udp_addr, ("6.6.6.6", 9)
+        self.h.hub.datagram(self.h.sealed_register(self.a), relay)
+        _, value = self.h.challenge_to(self.a, relay)
+        _, probe = self.h.challenge_to(self.a, home)
+        self.h.hub.datagram(self.h.sealed_response(self.a, value), relay)  # the phone's answer, forwarded first
+        self.assertEqual(self.a.udp_addr, relay)
+        self.h.hub.datagram(self.h.sealed_response(self.a, probe), home)  # the phone still answers at home
+        self.assertEqual(self.a.udp_addr, home)
+        self.assertEqual(self.h.hub.stats["udp_endpoint_kept"], 1)
+
+    def test_network_change_moves_the_endpoint_when_the_old_one_is_silent(self) -> None:
+        home, moved = self.a.udp_addr, ("10.9.9.9", 7000)
+        self.h.register(self.a, moved)  # the old address no longer answers (Wi-Fi roam, NAT rebinding)
+        self.assertEqual(self.a.udp_addr, moved)
+        self.h.now += 6  # the unanswered probe expires
+        self.h.clear()
+        self.h.hub.datagram(self.h.sealed_audio(self.a, 1, self.burst, 0), moved)
+        self.assertEqual(len(self.h.received_audio(self.b)), 1)
+        self.assertNotEqual(home, moved)
+
+    def test_challenge_answers_are_checked(self) -> None:
+        d = self.h.connect("Dee", udp=False)
+        addr = ("1.2.3.4", 5555)
+        self.h.hub.datagram(self.h.sealed_register(d), addr)
+        _, value = self.h.challenge_to(d, addr)
+        wrong = bytes(b ^ 1 for b in value)
+        self.h.hub.datagram(self.h.sealed_response(d, wrong), addr)  # wrong challenge
+        self.h.hub.datagram(self.h.sealed_response(d, value), ("1.2.3.4", 5556))  # another address
+        self.assertIsNone(d.udp_addr)
+        right = self.h.sealed_response(d, value)
+        forged = right[:-1] + bytes([right[-1] ^ 1])
+        self.h.hub.datagram(forged, addr)  # without the uplink key
+        self.h.hub.datagram(encode_header(PT_CHALLENGE, 1, 0) + bytes(40), addr)  # challenges only go to clients
+        self.assertIsNone(d.udp_addr)
+        self.h.hub.datagram(right, addr)
+        self.assertEqual(d.udp_addr, addr)
+        self.h.hub.datagram(right, addr)  # replayed answer
+        late = self.h.connect("Eve", udp=False)
+        self.h.hub.datagram(self.h.sealed_register(late), addr)
+        _, late_value = self.h.challenge_to(late, addr)
+        self.h.now += 6  # answered after the 5 s deadline
+        self.h.hub.datagram(self.h.sealed_response(late, late_value), addr)
+        self.assertIsNone(late.udp_addr)
+        stats = self.h.hub.stats
+        self.assertEqual((stats["udp_challenge_failed"], stats["udp_response_unexpected"], stats["udp_auth_failed"],
+                          stats["udp_unexpected_type"]), (2, 2, 1, 1))
+
+    def test_a_copied_answer_from_another_address_does_not_use_up_the_genuine_one(self) -> None:
+        d = self.h.connect("Dee", udp=False)
+        addr = ("1.2.3.4", 5555)
+        self.h.hub.datagram(self.h.sealed_register(d), addr)
+        _, value = self.h.challenge_to(d, addr)
+        answer = self.h.sealed_response(d, value)
+        self.h.hub.datagram(answer, ("6.6.6.6", 9))  # dropped before decryption
+        self.h.hub.datagram(answer, addr)
+        self.assertEqual(d.udp_addr, addr)
+        self.assertEqual(self.h.hub.stats["udp_replay"], 0)
 
     def test_audio_forwarded_to_other_members_only_with_their_own_keys(self) -> None:
         pcm = bytes(range(256)) * 2 + bytes(128)

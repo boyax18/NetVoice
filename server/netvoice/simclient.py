@@ -21,13 +21,16 @@ from typing import Any, Callable, Iterable
 
 from .protocol import (
     ACK_INNER,
+    CHALLENGE_INNER,
     FRAME_BYTES,
     MAX_CLIENT_FRAME,
     MAX_SERVER_FRAME,
     PROTOCOL_VERSION,
     PT_AUDIO,
+    PT_CHALLENGE,
     PT_REGISTER,
     PT_REGISTER_ACK,
+    PT_RESPONSE,
     TCP_PORT,
     UDP_RECV_BUFFER,
     FrameDecoder,
@@ -92,6 +95,8 @@ class SimClient:
         self.down_keys: dict[int, ReceiveKey] = {}  # current and recently replaced downlink keys
         self.epoch = 0
         self.udp_rejected = 0
+        self.answer_challenges = True  # tests switch this off to act as an address that cannot answer
+        self.challenges: queue.Queue[tuple[int, bytes]] = queue.Queue()  # (REGISTER echoed, challenge) received
         self._heartbeat_s = heartbeat_s
         threading.Thread(target=self._read_tcp, daemon=True).start()
 
@@ -229,6 +234,11 @@ class SimClient:
                         inner = key.open(data, header.packet_number)
                     if header.type == PT_REGISTER_ACK:
                         self._acks.put(ACK_INNER.unpack(inner)[0])
+                    elif header.type == PT_CHALLENGE:
+                        echoed, value = CHALLENGE_INNER.unpack(inner)
+                        self.challenges.put((echoed, value))
+                        if self.answer_challenges:  # from this socket, so the challenged address answers
+                            self.sendto(self.seal(PT_RESPONSE, value))
                     elif header.type == PT_AUDIO:
                         self.audio.put((decode_audio_inner(inner), arrived))
                     else:

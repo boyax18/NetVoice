@@ -128,7 +128,7 @@ All integer fields are **big-endian**; the PCM payload is **little-endian** as p
 Offset Size Field          Notes
 0      2    magic          0x4E56 ("NV")
 2      1    version        2
-3      1    type           1 REGISTER, 2 REGISTER_ACK, 3 AUDIO
+3      1    type           1 REGISTER, 2 REGISTER_ACK, 3 AUDIO, 4 CHALLENGE, 5 RESPONSE
 4      4    key_id         uint32; names the sender's key for this direction
 8      8    packet_number  uint64; starts at 0 for each key, +1 per datagram, never reused
 16     N    ciphertext     AES-256-GCM encryption of the inner plaintext (N = inner size)
@@ -142,6 +142,8 @@ AES-256-GCM (RFC 5116) parameters: the 32-byte `key` of that direction; **nonce*
 | REGISTER (1) | client → server | empty | 32 bytes |
 | REGISTER_ACK (2) | server → client | uint64 packet number of the acknowledged REGISTER | 40 bytes |
 | AUDIO (3) | both | speaker `client_id` uint32, `session_id` uint32, `burst_id` uint32, `sequence` uint16, then 640 bytes PCM | 686 bytes |
+| CHALLENGE (4) | server → client | uint64 packet number of the REGISTER that caused it, then 16 random challenge bytes | 56 bytes |
+| RESPONSE (5) | client → server | the 16 challenge bytes, unchanged | 48 bytes |
 
 ### 4.1 Receiving a datagram
 
@@ -156,14 +158,30 @@ A receiver processes every datagram in this order and silently drops (and counts
 
 Receivers read with a 2 048-byte buffer.
 
-### 4.2 Endpoint registration
+### 4.2 Endpoint registration and validation
+
+A voice endpoint (source address and port) is **validated**: it becomes a client's endpoint only after that address has shown that it can read this connection's downlink datagrams and seal with its uplink key. This is the path validation of QUIC (RFC 9000 §8.2, §9.3), built from the AES-256-GCM datagrams above; there is no new cryptographic primitive or key.
 
 1. After `welcome`, the client opens one UDP socket and sends REGISTER to `server:udp_port` every **1 s** until it receives REGISTER_ACK, then every **5 s** as a keepalive (this also maintains NAT/firewall state).
-2. An authentic, fresh REGISTER proves possession of the client's uplink key. The server records the datagram's **source address and port** as that client's voice endpoint (replacing any previous one, for example after a Wi-Fi roam) and replies REGISTER_ACK, sealed with the client's downlink key, to that address.
-3. The client accepts REGISTER_ACK only from the server's address and UDP port, authenticated with its downlink key and echoing a REGISTER it sent. It reports voice as *unavailable* if no REGISTER_ACK has arrived for **15 s**.
-4. The endpoint is forgotten and every key of the connection becomes invalid when the TCP connection ends.
+2. An authentic, fresh REGISTER (§4.1) from the client's **validated endpoint** is answered with REGISTER_ACK (sealed with the downlink key, echoing the REGISTER's packet number) to that address.
+3. An authentic, fresh REGISTER from **any other address** (the first registration, a Wi-Fi roam, a NAT rebinding, or a copy forwarded by someone else) does not change the endpoint. The server instead:
+   - sends a CHALLENGE to that address, holding 16 new random bytes from a cryptographically secure generator and echoing the REGISTER's packet number. It replaces any earlier challenge for another new address; and
+   - if the client already has a validated endpoint, also sends a CHALLENGE to that endpoint (a **probe**), unless an unexpired probe is outstanding.
 
-A REGISTER captured on the network cannot be replayed (§4.1). An attacker on the path who delays a REGISTER that the server has not yet seen and forwards it from another address can move the endpoint, as a NAT rebinding would; the next REGISTER from the phone moves it back, and the redirected voice remains encrypted for the phone.
+   Each challenge expires after **5 s**. Voice keeps going to the validated endpoint meanwhile; AUDIO from any other address is dropped (§4.3).
+4. The client accepts a CHALLENGE only from the server's address and UDP port, authenticated with one of its downlink keys and echoing one of its last 8 REGISTER packet numbers. It answers at once with a RESPONSE from the same socket, carrying the 16 bytes unchanged and sealed with its uplink key.
+5. The server first checks the RESPONSE's **source address** against the outstanding challenges, before decryption, so a copy sent from any other address cannot use up the genuine response's packet number. Then come §4.1, and a constant-time comparison with the challenge for that address before it expires:
+   - answers the **probe**: the client is still reachable at its validated endpoint. The endpoint stays (or returns) there, the other new address is abandoned, and REGISTER_ACK is sent to the endpoint;
+   - answers the challenge for the **new address**: the endpoint moves there and REGISTER_ACK is sent to it. A probe still outstanding can still return the endpoint to the old address if it is answered before it expires;
+   - anything else is dropped and counted (`udp_challenge_failed`, `udp_response_unexpected`).
+6. The client accepts REGISTER_ACK only from the server's address and UDP port, authenticated with its downlink key and echoing a REGISTER it sent. It reports voice as *unavailable* if no REGISTER_ACK has arrived for **15 s**.
+7. The endpoint, any outstanding challenge and every key of the connection are forgotten when the TCP connection ends.
+
+Replay: REGISTER and RESPONSE are ordinary sealed datagrams, so a captured copy is rejected by the replay window (§4.1). A challenge is single-use, because a successful answer clears it, and it expires after 5 s.
+
+What this prevents: a copy of a REGISTER, forwarded first from another address, no longer moves the endpoint. The copier receives only a CHALLENGE it cannot open. Meanwhile the phone answers the probe at its validated endpoint and keeps its voice. An attacker who also relays the challenge to the phone, posing as the server, and forwards the phone's answer from its own address moves the endpoint only until the phone's answer to the probe arrives. To keep the endpoint, it must also stop that answer from reaching the server, which means dropping the phone's traffic: such an attacker can already block voice. The redirected datagrams stay encrypted for the phone either way. A genuine network change completes normally, because the old address no longer answers the probe.
+
+Cost: a CHALLENGE (56 bytes) and a RESPONSE (48 bytes), plus one probe pair while an endpoint exists, only when the address changes; keepalives from the validated endpoint are unchanged. First registration takes one extra round trip. A copied REGISTER can make the server send one 56-byte challenge to the copier's chosen address for each fresh REGISTER the phone sends, so reflection is limited to the phone's own keepalive rate.
 
 ### 4.3 Server acceptance and forwarding of AUDIO
 
@@ -253,12 +271,13 @@ C→S  {"type":"hello","protocol":2,"username":"Ana"}
 S→C  {"type":"welcome","protocol":2,"client_id":3,"udp_port":6001,"session_token":"…",
       "voice":{"cipher":"AES-256-GCM","epoch":0,"up":{…},"down":{…}},…}
 S→C  {"type":"roster","users":[{"id":3,"name":"Ana","session_id":null,"speaking":false}],"groups":[…]}
-C→S  UDP REGISTER(key_id=up, pn=0)                S→C  UDP REGISTER_ACK(key_id=down, pn=0, inner=0)
+C→S  UDP REGISTER(key_id=up, pn=0)                S→C  UDP CHALLENGE(key_id=down, pn=0, inner=0 ‖ 16 random bytes)
+C→S  UDP RESPONSE(key_id=up, pn=1, inner=the 16 bytes)   S→C  UDP REGISTER_ACK(key_id=down, pn=1, inner=0)
 C→S  {"type":"join","session_id":1}
 S→C  {"type":"session","reason":"joined","session":{"id":1,"kind":"group","name":"General",…}}
 C→S  {"type":"talk_request","session_id":1}
 S→C  {"type":"talk_granted","session_id":1,"burst_id":17,"max_ms":60000}
-C→S  UDP AUDIO(key_id=up, pn=1,2,3,…; inner: client 3, session 1, burst 17, sequence 0,1,2,…)
+C→S  UDP AUDIO(key_id=up, pn=2,3,4,…; inner: client 3, session 1, burst 17, sequence 0,1,2,…)
      → re-sealed by the server for each member with that member's downlink key
 C→S  {"type":"talk_release","session_id":1,"burst_id":17}
 S→C  {"type":"voice_keys","voice":{"epoch":1,…}}     (after 2^22 datagrams under one key)
@@ -269,7 +288,7 @@ Private-call invitations (`call`, `invite`, `call_accept`, `invite_closed`, `lea
 
 ## 8. Test vectors
 
-`test_vectors.json` uses a **public test key** (`000102…1f`), IV `a0a1…ab` and key id `0x01020304`; real keys are random. It contains TCP frames, nonce derivations, four valid sealed datagrams, five unauthentic datagrams that must fail authentication, and eight datagrams with an invalid layout (including a protocol-1 REGISTER, rejected as `bad_version`). `withdrawn_key` holds a public test certificate (its private key was discarded) with its public-key SHA-256, which the server tool and the app must compute identically. Examples (hex):
+`test_vectors.json` uses a **public test key** (`000102…1f`), IV `a0a1…ab` and key id `0x01020304`; real keys are random. It contains TCP frames, nonce derivations, six valid sealed datagrams (including a CHALLENGE and its RESPONSE), six unauthentic datagrams that must fail authentication, and nine datagrams with an invalid layout (including a protocol-1 REGISTER, rejected as `bad_version`). `withdrawn_key` holds a public test certificate (its private key was discarded) with its public-key SHA-256, which the server tool and the app must compute identically. Examples (hex):
 
 | Vector | Bytes |
 |---|---|
@@ -287,6 +306,7 @@ Use the Wireshark display filter `tcp.port == 6000 or udp.port == 6001`. Wiresha
 | AUDIO UDP payload | 660 bytes | 686 bytes (+26: header −4, inner header +14, tag +16) |
 | AUDIO at the IP layer, one stream | 688 bytes × 50/s = 275.2 kbps | 714 bytes × 50/s = 285.6 kbps (+3.8 %) |
 | REGISTER / REGISTER_ACK | 28 / 20 bytes | 32 / 40 bytes |
+| CHALLENGE / RESPONSE (only when the address changes) | none | 56 / 48 bytes |
 | Control frames | length prefix + JSON | the same inside TLS records (TLS 1.3: +22 bytes per record) |
 | Connection setup | TCP | TCP + one TLS handshake (1 round trip in TLS 1.3, 2 in TLS 1.2) |
 

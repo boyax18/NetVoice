@@ -55,7 +55,7 @@ class ProtocolTest {
     @Test
     fun validVectorsOpenAndSealExactly() {
         val valid = aead.getJSONArray("valid")
-        assertEquals(4, valid.length())
+        assertEquals(6, valid.length())
         for (i in 0 until valid.length()) {
             val v = valid.getJSONObject(i)
             val name = v.getString("name")
@@ -79,6 +79,14 @@ class ProtocolTest {
                     assertEquals(name, s * 100 - 16000, sample.toShort().toInt())
                 }
             }
+            if (header.type == Protocol.TYPE_CHALLENGE) {
+                val challenge = ByteArray(Protocol.CHALLENGE_BYTES)
+                assertEquals(name, v.getLong("echoed_register"), PacketCodec.decodeChallengeInner(inner, length, challenge))
+                assertEquals(name, v.getString("challenge_hex"), challenge.hex())
+            }
+            if (header.type == Protocol.TYPE_RESPONSE) {
+                assertEquals(name, v.getString("challenge_hex"), inner.copyOf(length).hex()) // the challenge, returned
+            }
 
             // Sealing the same inner plaintext at the same packet number reproduces the datagram byte for byte.
             val key = SendKey(material()).apply { nextPacketNumber = header.packetNumber }
@@ -92,7 +100,7 @@ class ProtocolTest {
     @Test
     fun unauthenticVectorsFailAuthentication() {
         val unauthentic = aead.getJSONArray("unauthentic")
-        assertEquals(5, unauthentic.length())
+        assertEquals(6, unauthentic.length())
         for (i in 0 until unauthentic.length()) {
             val v = unauthentic.getJSONObject(i)
             val data = hex(v.getString("hex"))
@@ -109,7 +117,7 @@ class ProtocolTest {
     @Test
     fun invalidLayoutVectorsAreRejectedWithReason() {
         val invalid = vectors.getJSONArray("udp_invalid")
-        assertEquals(8, invalid.length())
+        assertEquals(9, invalid.length())
         for (i in 0 until invalid.length()) {
             val v = invalid.getJSONObject(i)
             try {
@@ -122,11 +130,26 @@ class ProtocolTest {
     }
 
     @Test
+    fun challengeInnerRejectsWrongSizes() {
+        val challenge = ByteArray(Protocol.CHALLENGE_BYTES)
+        for (length in listOf(0, Protocol.CHALLENGE_INNER_SIZE - 1, Protocol.CHALLENGE_INNER_SIZE + 1)) {
+            try {
+                PacketCodec.decodeChallengeInner(ByteArray(64), length, challenge)
+                fail("length $length accepted")
+            } catch (e: PacketException) {
+                assertEquals("bad_length", e.reason)
+            }
+        }
+    }
+
+    @Test
     fun datagramSizesMatchVectors() {
         val sizes = vectors.getJSONObject("sizes")
         assertEquals(sizes.getInt("register"), Protocol.datagramSize(Protocol.TYPE_REGISTER))
         assertEquals(sizes.getInt("register_ack"), Protocol.datagramSize(Protocol.TYPE_REGISTER_ACK))
         assertEquals(sizes.getInt("audio"), Protocol.datagramSize(Protocol.TYPE_AUDIO))
+        assertEquals(sizes.getInt("challenge"), Protocol.datagramSize(Protocol.TYPE_CHALLENGE))
+        assertEquals(sizes.getInt("response"), Protocol.datagramSize(Protocol.TYPE_RESPONSE))
         assertEquals(sizes.getInt("header"), Protocol.HEADER_SIZE)
         assertEquals(sizes.getInt("tag"), Protocol.TAG_SIZE)
         assertEquals(-1, Protocol.datagramSize(9))

@@ -52,8 +52,12 @@ def main() -> None:
     audio_inner = AUDIO_INNER.pack(7, 1, 42, 3) + pcm
     audio = seal(3, 7, audio_inner)
     register = seal(1, 0, b"")
+    challenge_value = bytes(range(0xA0, 0xB0))  # a public test value; real challenges are random
+    challenge_inner = struct.pack(">Q", 0) + challenge_value
+    response = seal(5, 2, challenge_value)
     vectors = {
-        "description": "NetVoice protocol 2 test vectors; see protocol/README.md. The AEAD key is a public test value.",
+        "description": "NetVoice protocol 2 test vectors; see protocol/README.md. The AEAD key is a public test value; "
+                       "the certificate's private key was discarded.",
         "tcp_frames": [
             {"name": "ping", "object": {"type": "ping", "t": 12345}},
             {"name": "hello_utf8", "object": {"type": "hello", "protocol": 2, "username": "Ana María"}},
@@ -79,6 +83,11 @@ def main() -> None:
                  "client_id": 0xFFFFFFFF, "session_id": 0xFFFFFFFF, "burst_id": 0xFFFFFFFF, "sequence": 0xFFFF,
                  "inner_hex": (AUDIO_INNER.pack(0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFF) + pcm).hex(),
                  "hex": seal(3, (1 << 23) - 1, AUDIO_INNER.pack(0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFF) + pcm).hex()},
+                {"name": "challenge", "type": 4, "packet_number": 6, "echoed_register": 0,
+                 "challenge_hex": challenge_value.hex(), "inner_hex": challenge_inner.hex(),
+                 "hex": seal(4, 6, challenge_inner).hex()},
+                {"name": "response", "type": 5, "packet_number": 2, "challenge_hex": challenge_value.hex(),
+                 "inner_hex": challenge_value.hex(), "hex": response.hex()},
             ],
             "unauthentic": [
                 {"name": "tag_modified", "hex": flip(audio, len(audio) - 1).hex()},
@@ -87,6 +96,7 @@ def main() -> None:
                  "hex": (header(3, TEST_KEY_ID, 8) + audio[16:]).hex()},
                 {"name": "wrong_key", "hex": seal(3, 7, audio_inner, key=bytes(32)).hex()},
                 {"name": "register_tag_modified", "hex": flip(register, 20).hex()},
+                {"name": "response_challenge_modified", "hex": flip(response, 20).hex()},
             ],
         },
         "udp_invalid": [
@@ -99,12 +109,18 @@ def main() -> None:
             {"name": "audio_truncated", "reason": "bad_length", "hex": audio[:-1].hex()},
             {"name": "audio_extended", "reason": "bad_length", "hex": (audio + b"\x00").hex()},
             {"name": "register_with_payload", "reason": "bad_length", "hex": seal(1, 0, b"\x00").hex()},
+            {"name": "response_truncated", "reason": "bad_length", "hex": response[:-1].hex()},
         ],
-        "sizes": {"register": 32, "register_ack": 40, "audio": 686, "header": 16, "tag": 16},
+        "sizes": {"register": 32, "register_ack": 40, "audio": 686, "challenge": 56, "response": 48, "header": 16,
+                  "tag": 16},
     }
     for frame in vectors["tcp_frames"]:
         frame["hex"] = tcp_frame(frame["object"]).hex()
     out = Path(__file__).with_name("test_vectors.json")
+    # The withdrawn-key vector was made once from a certificate whose private key was discarded, so it cannot be
+    # regenerated here: carry it forward unchanged.
+    previous = json.loads(out.read_text(encoding="utf-8"))
+    vectors["withdrawn_key"] = previous["withdrawn_key"]
     out.write_text(json.dumps(vectors, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"wrote {out}")
 

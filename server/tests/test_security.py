@@ -24,8 +24,11 @@ from netvoice.protocol import (
     MAX_CLIENT_FRAME,
     MAX_SERVER_FRAME,
     PROTOCOL_VERSION,
+    CHALLENGE_INNER,
     PT_AUDIO,
+    PT_CHALLENGE,
     PT_REGISTER,
+    PT_RESPONSE,
     UDP_MAGIC,
     UDP_VERSION,
     FrameDecoder,
@@ -72,6 +75,14 @@ def flip(data: bytes, index: int) -> bytes:
 
 def packet_number(data: bytes) -> int:
     return int.from_bytes(data[8:16], "big")
+
+
+def open_challenge(client: SimClient, data: bytes) -> tuple[int, bytes]:
+    """Open a CHALLENGE with ``client``'s downlink key, as the phone would on its new socket."""
+    assert data[3] == PT_CHALLENGE
+    with client._key_lock:
+        inner = client.down_keys[int.from_bytes(data[4:8], "big")].open(data, packet_number(data))
+    return CHALLENGE_INNER.unpack(inner)
 
 
 def with_header(data: bytes, key_id: int | None = None, number: int | None = None) -> bytes:
@@ -382,8 +393,35 @@ class UdpTests(ServerCase):
         self.assertEqual(self.endpoint(a), home)
         moved = self.udp_socket()  # Ana's own new socket, as after a Wi-Fi roam or NAT rebinding
         moved.bind((HOST, 0))
+        moved.settimeout(2)
+        a.answer_challenges = False  # the old address no longer answers
         moved.sendto(a.seal(PT_REGISTER, b""), a.udp_address)
+        self.assertFalse(wait_for(lambda: self.endpoint(a) == moved.getsockname(), 0.3))  # not before the answer
+        echoed, value = open_challenge(a, moved.recvfrom(2048)[0])
+        moved.sendto(a.seal(PT_RESPONSE, value), a.udp_address)
         self.assertTrue(wait_for(lambda: self.endpoint(a) == moved.getsockname()))
+
+    def test_copied_register_cannot_redirect_voice(self) -> None:
+        """S-UDP-10: a copy of a fresh REGISTER that reaches the server first from another address."""
+        a, b = self.client("Ana"), self.client("Ben")
+        for member in (a, b):
+            member.join(1)
+        home = self.endpoint(b)
+        copier = self.udp_socket()
+        copier.settimeout(1)
+        fresh = b.seal(PT_REGISTER, b"")
+        copier.sendto(fresh, b.udp_address)  # the copy wins the race
+        b.sendto(fresh)  # the original arrives second
+        self.wait_stat("udp_endpoint_kept", 1)  # Ben answered the probe at his validated endpoint
+        self.assertEqual(self.endpoint(b), home)
+        data, _ = copier.recvfrom(2048)
+        self.assertEqual((len(data), data[3]), (56, PT_CHALLENGE))  # all the copier gets: a challenge it cannot open
+        a.talk(1, tone_frames(0.2))
+        self.assertEqual(len(b.collect_audio(0.5)), 10)  # voice still reaches Ben
+        copier.settimeout(0.3)
+        with self.assertRaises(TimeoutError):
+            copier.recvfrom(2048)  # and none of it went to the copier
+        self.assertEqual(self.stat("udp_replay"), 1)
 
     def test_cross_session_injection_rejected(self) -> None:
         a, b, c, d = (self.client(name) for name in ("Ana", "Ben", "Cy", "Dee"))

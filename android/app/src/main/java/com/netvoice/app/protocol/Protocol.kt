@@ -26,6 +26,10 @@ object Protocol {
     const val TYPE_REGISTER = 1
     const val TYPE_REGISTER_ACK = 2
     const val TYPE_AUDIO = 3
+    /** Server → client: a new address must prove that it can read this connection's datagrams (§4.2). */
+    const val TYPE_CHALLENGE = 4
+    /** Client → server: the challenge returned from the challenged address. */
+    const val TYPE_RESPONSE = 5
     /** Cleartext header (magic, version, type, key_id, packet_number), authenticated as associated data. */
     const val HEADER_SIZE = 16
     const val TAG_SIZE = 16
@@ -33,6 +37,9 @@ object Protocol {
     const val AUDIO_INNER_HEADER = 14
     const val AUDIO_INNER_SIZE = AUDIO_INNER_HEADER + FRAME_BYTES
     const val ACK_INNER_SIZE = 8
+    const val CHALLENGE_BYTES = 16
+    /** Packet number of the REGISTER that started the challenge (uint64), then the random challenge. */
+    const val CHALLENGE_INNER_SIZE = 8 + CHALLENGE_BYTES
     const val UDP_RECV_BUFFER = 2048
 
     const val CONNECT_TIMEOUT_MS = 5000
@@ -49,10 +56,12 @@ object Protocol {
         TYPE_REGISTER -> 0
         TYPE_REGISTER_ACK -> ACK_INNER_SIZE
         TYPE_AUDIO -> AUDIO_INNER_SIZE
+        TYPE_CHALLENGE -> CHALLENGE_INNER_SIZE
+        TYPE_RESPONSE -> CHALLENGE_BYTES
         else -> -1
     }
 
-    /** Exact datagram size of [type] (32, 40 or 686 bytes), or -1 for an unknown type. */
+    /** Exact datagram size of [type] (32, 40, 686, 56 or 48 bytes), or -1 for an unknown type. */
     fun datagramSize(type: Int): Int = innerSize(type).let { if (it < 0) -1 else HEADER_SIZE + it + TAG_SIZE }
 }
 
@@ -124,6 +133,15 @@ object PacketCodec {
     fun decodeAckInner(inner: ByteArray, length: Int = inner.size): Long {
         if (length != Protocol.ACK_INNER_SIZE) throw PacketException("bad_length")
         return ByteBuffer.wrap(inner, 0, length).order(ByteOrder.BIG_ENDIAN).long
+    }
+
+    /** The REGISTER packet number that a CHALLENGE echoes; [challenge] receives its 16 challenge bytes. */
+    fun decodeChallengeInner(inner: ByteArray, length: Int, challenge: ByteArray): Long {
+        if (length != Protocol.CHALLENGE_INNER_SIZE || challenge.size != Protocol.CHALLENGE_BYTES) {
+            throw PacketException("bad_length")
+        }
+        System.arraycopy(inner, 8, challenge, 0, Protocol.CHALLENGE_BYTES)
+        return ByteBuffer.wrap(inner, 0, 8).order(ByteOrder.BIG_ENDIAN).long
     }
 }
 

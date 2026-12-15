@@ -21,8 +21,9 @@ import java.util.concurrent.atomic.AtomicLong
 /**
  * UDP voice socket for protocol 2 (protocol/README.md §4). Every datagram is sealed with AES-256-GCM under the
  * connection's keys from `welcome.voice`. It registers the endpoint with authenticated REGISTER/REGISTER_ACK,
- * sends audio, and delivers AUDIO only from the server's address and port after the layout, key, limit,
- * replay and authentication checks pass. There is no unencrypted mode.
+ * answers the server's endpoint CHALLENGE from this socket (so the server moves voice only to an address that
+ * can read this connection's datagrams), sends audio, and delivers AUDIO only from the server's address and
+ * port after the layout, key, limit, replay and authentication checks pass. There is no unencrypted mode.
  */
 class VoiceSocket(
     serverHost: Inet4Address,
@@ -47,6 +48,8 @@ class VoiceSocket(
     private val sendInner = ByteArray(Protocol.AUDIO_INNER_SIZE)
     private val sendBuffer = ByteArray(Protocol.datagramSize(Protocol.TYPE_AUDIO))
     private val sendPacket = DatagramPacket(sendBuffer, sendBuffer.size, server)
+    private val challenge = ByteArray(Protocol.CHALLENGE_BYTES)
+    private val responseBuffer = ByteArray(Protocol.datagramSize(Protocol.TYPE_RESPONSE))
     // Packet numbers of the most recent REGISTERs; a REGISTER_ACK must echo one of them.
     private val registers = LongArray(REGISTERS_REMEMBERED) { -1L }
     private var registerSlot = 0
@@ -58,6 +61,7 @@ class VoiceSocket(
     val rejected = AtomicLong()
     val authFailed = AtomicLong()
     val replayed = AtomicLong()
+    val challengesAnswered = AtomicLong()
 
     /** The key epoch in use (0 from `welcome`, +1 for each `voice_keys`). */
     val epoch: Long get() = keyRing.epoch
@@ -151,12 +155,17 @@ class VoiceSocket(
                         if (!echoesRegister(PacketCodec.decodeAckInner(inner, opened))) throw PacketException("bad_ack")
                         lastAckAt = SystemClock.elapsedRealtime()
                     }
+                    Protocol.TYPE_CHALLENGE -> {
+                        val echoed = PacketCodec.decodeChallengeInner(inner, opened, challenge)
+                        if (!echoesRegister(echoed)) throw PacketException("bad_challenge")
+                        answer(challenge)
+                    }
                     Protocol.TYPE_AUDIO -> {
                         val packet = PacketCodec.decodeAudioInner(inner, opened)
                         received.incrementAndGet()
                         onAudio(packet)
                     }
-                    else -> throw PacketException("bad_type") // REGISTER only travels to the server
+                    else -> throw PacketException("bad_type") // REGISTER and RESPONSE only travel to the server
                 }
             } catch (e: PacketException) {
                 when (e.reason) {
@@ -165,6 +174,21 @@ class VoiceSocket(
                 }
                 rejected.incrementAndGet()
             }
+        }
+    }
+
+    /** Returns the challenge to the server from this socket, sealed with the uplink key (receive thread only). */
+    private fun answer(value: ByteArray) {
+        try {
+            val length = keyRing.seal(Protocol.TYPE_RESPONSE, value, value.size, responseBuffer)
+            socket.send(DatagramPacket(responseBuffer, length, server))
+            challengesAnswered.incrementAndGet()
+        } catch (e: PacketException) {
+            Log.w(TAG, "challenge not answered: ${e.reason}")
+        } catch (e: GeneralSecurityException) {
+            Log.w(TAG, "challenge not answered: ${e.javaClass.simpleName}")
+        } catch (e: IOException) {
+            if (running) Log.w(TAG, "challenge answer failed: ${e.message}")
         }
     }
 

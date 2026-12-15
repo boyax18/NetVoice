@@ -40,7 +40,8 @@ class UdpVectorTests(unittest.TestCase):
 
     def test_sizes(self) -> None:
         sizes = VECTORS["sizes"]
-        self.assertEqual(DATAGRAM_SIZES, {1: sizes["register"], 2: sizes["register_ack"], 3: sizes["audio"]})
+        self.assertEqual(DATAGRAM_SIZES, {1: sizes["register"], 2: sizes["register_ack"], 3: sizes["audio"],
+                                          4: sizes["challenge"], 5: sizes["response"]})
 
     def test_nonces(self) -> None:
         iv = bytes.fromhex(AEAD["iv_hex"])

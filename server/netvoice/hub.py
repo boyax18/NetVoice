@@ -25,13 +25,18 @@ from . import __version__
 from .protocol import (
     ACK_INNER,
     AUDIO_FORMAT,
+    CHALLENGE_BYTES,
+    CHALLENGE_INNER,
+    CHALLENGE_TIMEOUT_MS,
     HEARTBEAT_INTERVAL_MS,
     HEARTBEAT_TIMEOUT_MS,
     INVITE_TIMEOUT_MS,
     PROTOCOL_VERSION,
     PT_AUDIO,
+    PT_CHALLENGE,
     PT_REGISTER,
     PT_REGISTER_ACK,
+    PT_RESPONSE,
     UDP_PORT,
     MessageError,
     PacketError,
@@ -98,6 +103,21 @@ class ReplayWindow:
         return True
 
 
+@dataclass(frozen=True, slots=True)
+class EndpointChallenge:
+    """A pending validation of a new voice address (protocol/README.md §4.2)."""
+
+    addr: Address
+    value: bytes
+    register_number: int  # the REGISTER that started it; the final REGISTER_ACK echoes it
+    expires_at: float
+
+
+def _challenged(client: "Client") -> tuple[Address, ...]:
+    """The addresses that currently have an outstanding challenge for ``client``."""
+    return tuple(pending.addr for pending in (client.udp_challenge, client.udp_probe) if pending is not None)
+
+
 @dataclass(eq=False)
 class Client:
     id: int
@@ -109,7 +129,9 @@ class Client:
     last_seen: float
     control_bucket: TokenBucket
     audio_bucket: TokenBucket
-    udp_addr: Address | None = None
+    udp_addr: Address | None = None  # validated voice endpoint
+    udp_challenge: EndpointChallenge | None = None  # the one new address being validated
+    udp_probe: EndpointChallenge | None = None  # the validated endpoint, probed while a new address is validated
     session: "Session | None" = None
     invitation: "Invitation | None" = None  # the one pending invitation this client sent or received
     return_group: "Session | None" = None  # group to go back to when the current direct session ends
@@ -174,6 +196,7 @@ class HubConfig:
     rekey_after_packets: int = REKEY_AFTER_PACKETS
     packet_limit: int = PACKET_LIMIT
     key_grace_ms: int = 10_000  # how long a replaced uplink key still opens in-flight datagrams
+    challenge_timeout_ms: int = CHALLENGE_TIMEOUT_MS
 
 
 class Hub:
@@ -304,6 +327,8 @@ class Hub:
         self._leave(client, to_lobby=False)
         self.clients.pop(client.id, None)
         client.udp_addr = None
+        client.udp_challenge = None
+        client.udp_probe = None
         self._forget_keys(client)
         self._roster_dirty = True
         self.stats["clients_dropped"] += 1
@@ -793,7 +818,7 @@ class Hub:
         except PacketError as exc:
             self.stats[f"udp_invalid_{exc.reason}"] += 1
             return
-        if header.type == PT_REGISTER_ACK:
+        if header.type in (PT_REGISTER_ACK, PT_CHALLENGE):  # these only travel to clients
             self.stats["udp_unexpected_type"] += 1
             return
         entry = self._uplink.get(header.key_id)
@@ -804,6 +829,11 @@ class Hub:
         if not client.open:
             self.stats["udp_unknown_key"] += 1
             return
+        if header.type == PT_RESPONSE and addr not in _challenged(client):
+            # Checked before decryption, so a copy sent from another address cannot use up the packet number of
+            # the genuine response from a challenged address.
+            self.stats["udp_response_unexpected"] += 1
+            return
         try:
             inner = key.open(data, header.packet_number)
         except PacketError as exc:
@@ -813,17 +843,74 @@ class Hub:
             self._maybe_rekey(client)  # late datagrams under a retired key must not start another epoch
         if header.type == PT_REGISTER:
             self._register(client, header.packet_number, addr)
+        elif header.type == PT_RESPONSE:
+            self._validate(client, inner, addr)
         else:
             self._relay(client, inner, addr)
         self._flush()
 
     def _register(self, client: Client, packet_number: int, addr: Address) -> None:
-        """An authenticated, fresh REGISTER proves possession of the uplink key: record its source address."""
+        """Acknowledge a REGISTER from the validated endpoint; challenge one from any other address.
+
+        An authentic REGISTER proves that its sender holds the uplink key, but not that it arrived from the
+        phone's address: a copy forwarded first from elsewhere carries the same proof. So the endpoint moves only
+        after the new address answers a fresh challenge that only the downlink key opens (RFC 9000 §8.2 path
+        validation), and voice keeps going to the validated endpoint until then. That endpoint is probed at the
+        same time (RFC 9000 §9.3.3): if the phone still answers there, the endpoint stays, or returns, there.
+        """
+        if addr == client.udp_addr:
+            ack = self._seal_to(client, PT_REGISTER_ACK, ACK_INNER.pack(packet_number))
+            if ack is not None:
+                self._sendto(ack, addr)
+            return
+        now = self._clock()
+        client.udp_challenge = self._challenge(client, addr, packet_number, now)
+        probe = client.udp_probe
+        if client.udp_addr is not None and (probe is None or now > probe.expires_at):
+            client.udp_probe = self._challenge(client, client.udp_addr, packet_number, now)
+
+    def _challenge(self, client: Client, addr: Address, packet_number: int, now: float) -> EndpointChallenge | None:
+        value = secrets.token_bytes(CHALLENGE_BYTES)
+        sealed = self._seal_to(client, PT_CHALLENGE, CHALLENGE_INNER.pack(packet_number, value))
+        if sealed is None:
+            return None
+        self.stats["udp_challenge_sent"] += 1
+        self._sendto(sealed, addr)
+        return EndpointChallenge(addr, value, packet_number, now + self.config.challenge_timeout_ms / 1000.0)
+
+    def _validate(self, client: Client, inner: bytes, addr: Address) -> None:
+        """Act on a challenge returned under the uplink key from the address it was sent to."""
+        now = self._clock()
+
+        def answers(pending: EndpointChallenge | None) -> bool:
+            return (pending is not None and pending.addr == addr and now <= pending.expires_at
+                    and hmac.compare_digest(inner, pending.value))
+
+        probe, candidate = client.udp_probe, client.udp_challenge
+        if answers(probe):
+            # The phone is still reachable at its validated endpoint, so the new address was a copy or a detour:
+            # keep (or return to) the validated endpoint and abandon the candidate.
+            assert probe is not None
+            client.udp_probe = client.udp_challenge = None
+            self.stats["udp_endpoint_kept"] += 1
+            self._set_endpoint(client, addr)
+            self._ack(client, probe.register_number, addr)
+        elif answers(candidate):
+            assert candidate is not None
+            client.udp_challenge = None  # a pending probe stays: if the old endpoint answers, voice returns there
+            self._set_endpoint(client, addr)
+            self._ack(client, candidate.register_number, addr)
+        else:
+            self.stats["udp_challenge_failed"] += 1
+
+    def _set_endpoint(self, client: Client, addr: Address) -> None:
         if client.udp_addr != addr:
             log.info("client %s (%s) voice endpoint %s:%s", client.id, client.name, addr[0], addr[1])
             client.udp_addr = addr
             self.stats["udp_registered"] += 1
-        ack = self._seal_to(client, PT_REGISTER_ACK, ACK_INNER.pack(packet_number))
+
+    def _ack(self, client: Client, register_number: int, addr: Address) -> None:
+        ack = self._seal_to(client, PT_REGISTER_ACK, ACK_INNER.pack(register_number))
         if ack is not None:
             self._sendto(ack, addr)
 

@@ -51,13 +51,19 @@ UDP_VERSION = 2
 PT_REGISTER = 1
 PT_REGISTER_ACK = 2
 PT_AUDIO = 3
+PT_CHALLENGE = 4  # server -> client: a new address must prove it can read this connection's datagrams (§4.2)
+PT_RESPONSE = 5  # client -> server: the challenge returned from the challenged address
 HEADER = struct.Struct(">HBBIQ")  # magic, version, type, key_id, packet_number
 HEADER_SIZE = HEADER.size  # 16
 TAG_SIZE = 16
 AUDIO_INNER = struct.Struct(">IIIH")  # speaker client_id, session_id, burst_id, sequence; then PCM
 ACK_INNER = struct.Struct(">Q")  # packet number of the acknowledged REGISTER
-INNER_SIZES = {PT_REGISTER: 0, PT_REGISTER_ACK: ACK_INNER.size, PT_AUDIO: AUDIO_INNER.size + FRAME_BYTES}
-DATAGRAM_SIZES = {ptype: HEADER_SIZE + size + TAG_SIZE for ptype, size in INNER_SIZES.items()}  # 32, 40, 686
+CHALLENGE_BYTES = 16
+CHALLENGE_INNER = struct.Struct(f">Q{CHALLENGE_BYTES}s")  # packet number of the REGISTER, random challenge
+CHALLENGE_TIMEOUT_MS = 5000  # a challenge must be answered within one keepalive interval
+INNER_SIZES = {PT_REGISTER: 0, PT_REGISTER_ACK: ACK_INNER.size, PT_AUDIO: AUDIO_INNER.size + FRAME_BYTES,
+               PT_CHALLENGE: CHALLENGE_INNER.size, PT_RESPONSE: CHALLENGE_BYTES}
+DATAGRAM_SIZES = {ptype: HEADER_SIZE + size + TAG_SIZE for ptype, size in INNER_SIZES.items()}  # 32, 40, 686, 56, 48
 UDP_RECV_BUFFER = 2048
 UINT32_MAX = 0xFFFFFFFF
 

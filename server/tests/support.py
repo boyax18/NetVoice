@@ -27,9 +27,13 @@ from netvoice import pki  # noqa: E402
 from netvoice.hub import Client, Hub, HubConfig  # noqa: E402
 from netvoice.protocol import (  # noqa: E402
     ACK_INNER,
+    CHALLENGE_INNER,
     PROTOCOL_VERSION,
     PT_AUDIO,
+    PT_CHALLENGE,
     PT_REGISTER,
+    PT_REGISTER_ACK,
+    PT_RESPONSE,
     Packet,
     decode_audio_inner,
     decode_header,
@@ -146,11 +150,26 @@ class HubHarness:
         return self.keys[client.id].up.seal(PT_REGISTER, b"")
 
     def register(self, client: Client, addr: Any = None) -> Any:
+        """Register ``addr`` as a phone would: REGISTER, then answer the server's challenge from ``addr``."""
         if addr is None:
             self._ports += 1
             addr = ("10.0.0.%d" % (client.id % 250 + 1), self._ports)
         self.hub.datagram(self.sealed_register(client), addr)
+        challenge = self.challenge_to(client, addr)
+        if challenge is not None:
+            self.hub.datagram(self.sealed_response(client, challenge[1]), addr)
         return addr
+
+    def challenge_to(self, client: Client, addr: Any) -> tuple[int, bytes] | None:
+        """The (echoed REGISTER, challenge) of the last CHALLENGE sent to ``addr`` for ``client``, if any."""
+        for data, to in reversed(self.datagrams):
+            if to == addr and decode_header(data).type == PT_CHALLENGE:
+                ptype, inner = self.keys[client.id].open(data)
+                return CHALLENGE_INNER.unpack(inner)
+        return None
+
+    def sealed_response(self, client: Client, value: bytes) -> bytes:
+        return self.keys[client.id].up.seal(PT_RESPONSE, value)
 
     def frame(self, client: Client, **message: Any) -> None:
         self.hub.frame(client, body(**message))
@@ -203,7 +222,9 @@ class HubHarness:
         return [decode_audio_inner(inner) for ptype, inner in self.received(client) if ptype == PT_AUDIO]
 
     def received_acks(self, client: Client) -> list[int]:
-        return [ACK_INNER.unpack(inner)[0] for ptype, inner in self.received(client) if ptype != PT_AUDIO]
+        """REGISTER_ACKs sent to ``client``'s endpoint (other datagrams are left unopened)."""
+        return [ACK_INNER.unpack(self.keys[client.id].open(data)[1])[0] for data, addr in self.datagrams
+                if addr == client.udp_addr and decode_header(data).type == PT_REGISTER_ACK]
 
 
 class ServerThread:

@@ -55,7 +55,7 @@ Assumptions: the phone runs a genuine NetVoice APK (protected by Android's signa
 | Packet replay | TLS (built in); per-key 64-bit packet numbers with a sliding replay window on both sides, plus the existing per-burst sequence window | A delayed packet older than the window is dropped (audible only as loss) |
 | Session impersonation | Resume token sent only inside TLS; UDP keys bound to one TLS connection; old keys deleted on reconnection | **Usernames are not verified identities** (section 9) |
 | Cross-session packet injection | Per-client keys; session id, burst id and speaker id inside the authenticated ciphertext; server still enforces membership, speaker and burst | None known |
-| Unauthorized UDP endpoint registration | REGISTER must decrypt under the client's own uplink key with a fresh packet number; the plaintext `udp_token` disappears | An on-path attacker who can already drop traffic can delay audio (no decryption possible) |
+| Unauthorized UDP endpoint registration | REGISTER must decrypt under the client's own uplink key with a fresh packet number; the plaintext `udp_token` disappears. A new address must also answer an encrypted challenge before the endpoint moves, and the current endpoint is probed (S-UDP-10, §4.2 of `protocol/README.md`) | An on-path attacker who can already drop traffic can delay or block audio (no decryption possible) |
 | Encryption downgrade | The 1.5.0 app has no plaintext code path; TLS 1.2 limited to ECDHE + AEAD suites, TLS 1.3 preferred (RFC 8446 downgrade protection); protocol 2 required inside TLS; the default server mode has no plaintext listener | Transition mode, if the owner chooses it (section 7) |
 | Exposure of session credentials | Tokens and keys never logged, never stored on disk, never shown in the UI; server key file readable only by the service account; no secrets in Git or CI | Server host compromise (A5) |
 
@@ -133,7 +133,7 @@ All fields big-endian; PCM inside the ciphertext stays little-endian.
 Offset  Size  Field
 0       2     magic          0x4E56 ("NV")
 2       1     version        2
-3       1     type           1 REGISTER, 2 REGISTER_ACK, 3 AUDIO
+3       1     type           1 REGISTER, 2 REGISTER_ACK, 3 AUDIO, 4 CHALLENGE, 5 RESPONSE
 4       4     key_id         uint32, chosen by the server per key and direction, unique among live keys
 8       8     packet_number  uint64, 0 for the first packet under each key, +1 per packet sent
 16      N     ciphertext     AES-256-GCM encryption of the inner plaintext
@@ -147,12 +147,14 @@ Nonce = the key's 12-byte IV XOR (4 zero bytes ‖ packet_number), the construct
 | REGISTER | client → server | empty (the tag proves possession of the uplink key) | 32 B | 28 B |
 | REGISTER_ACK | server → client | packet_number of the acknowledged REGISTER (8 B) | 40 B | 20 B |
 | AUDIO | both | speaker client_id (4), session_id (4), burst_id (4), sequence (2), PCM (640) | **686 B** | 660 B |
+| CHALLENGE | server → client | packet_number of the REGISTER that caused it (8 B), 16 random bytes | 56 B | none |
+| RESPONSE | client → server | the 16 challenge bytes | 48 B | none |
 
 Overhead: +26 bytes per audio datagram (+3.9 %). At the IP layer an audio stream grows from 688 to 714 bytes per packet, about 275.2 → 285.6 kbps at 50 packets/s (to be confirmed by measurement in ENC-14). The receive buffer stays 2 048 bytes.
 
 Receiver rules (server and phone): look up `key_id` among the live keys for that direction; drop unknown ids; verify the tag **before** touching any state; drop packet numbers already seen or older than a 128-packet window; only then apply the existing checks. The server keeps the protocol-1 order of checks for AUDIO (registered endpoint, current session, current speaker and burst, burst sequence window, rate limit) using the authenticated inner fields. The inner `client_id` of uplink AUDIO must equal the key owner. Phones still accept datagrams only from the server's address and port.
 
-Endpoint registration: a REGISTER that authenticates under a client's uplink key with a fresh packet number sets that client's voice endpoint to the datagram's source address, as in protocol 1. AUDIO from any other source address is dropped.
+Endpoint registration: a REGISTER that authenticates under a client's uplink key with a fresh packet number is acknowledged when it comes from the client's validated endpoint. From any other address it starts a challenge-response validation (CHALLENGE type 4, RESPONSE type 5; owner decision S-UDP-10, 2026-12-16; `protocol/README.md` §4.2). The endpoint moves only after the new address returns a random challenge that only the downlink key opens, sealed with the uplink key. The current endpoint is probed at the same time, and if it still answers, the endpoint stays there. AUDIO from any other source address is dropped.
 
 ### 6.3 Forwarding
 
