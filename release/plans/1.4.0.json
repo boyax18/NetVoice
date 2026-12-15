@@ -1,0 +1,32 @@
+{
+  "description": "NetVoice 1.4.0. Two isolated update-test builds (prerelease tag update-test, never 'latest') verify the updater on a phone before the stable release. Stable versionCode 11 is above both test builds, so a test phone moves to stable in place.",
+  "targets": [
+    {
+      "name": "test-1",
+      "channel": "test",
+      "version_name": "1.4.0-test.1",
+      "version_code": 9,
+      "tag": "update-test",
+      "output": "release/update-test/1.4.0-test.1",
+      "notes": "release/notes/1.4.0-test.md"
+    },
+    {
+      "name": "test-2",
+      "channel": "test",
+      "version_name": "1.4.0-test.2",
+      "version_code": 10,
+      "tag": "update-test",
+      "output": "release/update-test/1.4.0-test.2",
+      "notes": "release/notes/1.4.0-test.md"
+    },
+    {
+      "name": "stable",
+      "channel": "stable",
+      "version_name": "1.4.0",
+      "version_code": 11,
+      "tag": "v1.4.0",
+      "output": "release",
+      "notes": "release/notes/1.4.0.md"
+    }
+  ]
+}

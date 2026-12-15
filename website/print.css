@@ -1,0 +1,27 @@
+/* Printable A4 installation sheet. Black on white for any printer; the QR code keeps its quiet zone. */
+@page { size: A4; margin: 14mm; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #e9ecef; color: #111; font: 12pt/1.45 system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; }
+.sheet { max-width: 190mm; margin: 12px auto; background: #fff; padding: 12mm; }
+header { display: flex; align-items: center; gap: 14px; border-bottom: 3px solid #2fbf71; padding-bottom: 8px; }
+h1 { margin: 0; font-size: 26pt; line-height: 1; }
+h2 { font-size: 15pt; margin: 0 0 6px; }
+.tag { margin: 2px 0 0; color: #444; }
+.purpose { font-size: 12.5pt; margin: 12px 0; }
+section { margin: 14px 0; }
+.scan { display: flex; gap: 20px; align-items: center; border: 2px solid #111; border-radius: 10px; padding: 12px; }
+.scan img { flex: none; }
+.scan > div { min-width: 0; }
+.url { font-size: 18pt; font-weight: 700; margin: 4px 0; overflow-wrap: anywhere; }
+.small { font-size: 10pt; color: #444; }
+ol { margin: 0; padding-left: 1.3em; }
+li { margin-bottom: 4px; }
+.blank { font-family: ui-monospace, Consolas, monospace; white-space: nowrap; }
+.notes { background: #f3f5f7; border-left: 5px solid #f2a93b; padding: 8px 12px; }
+.notes p { margin: 4px 0; }
+footer { margin-top: 14px; padding-top: 6px; border-top: 1px solid #bbb; font-size: 9.5pt; color: #444; }
+@media print {
+  body { background: #fff; }
+  .sheet { margin: 0; padding: 0; max-width: none; }
+}
+@media (max-width: 600px) { .scan { flex-direction: column; align-items: flex-start; } }

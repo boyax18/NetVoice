@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="96" height="96" role="img" aria-labelledby="logo-title">
+  <title id="logo-title">NetVoice logo: a walkie-talkie</title>
+  <!-- Same shapes and colors as the Android launcher icon (android/app/src/main/res/drawable/ic_launcher.xml). -->
+  <path fill="#0D1117" d="M24,0a24,24 0,1 1,0 48a24,24 0,1 1,0 -48z"/>
+  <path fill="#2FBF71" d="M18,8h3v6h-3z"/>
+  <path fill="#2FBF71" d="M15,13h18a2,2 0,0 1,2 2v22a2,2 0,0 1,-2 2h-18a2,2 0,0 1,-2 -2v-22a2,2 0,0 1,2 -2z"/>
+  <path fill="#0D1117" d="M18,17h12v6h-12z"/>
+  <path fill="#0D1117" d="M24,27a4,4 0,1 1,0 8a4,4 0,1 1,0 -8z"/>
+</svg>

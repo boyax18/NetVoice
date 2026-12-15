@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src https://api.github.com; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="description" content="Download NetVoice, the offline Wi-Fi walkie-talkie for Android, developed by Ronald C. Arias.">
+  <title>NetVoice — Offline Wi-Fi Walkie-Talkie for Android</title>
+  <link rel="icon" href="assets/netvoice-logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#download">Skip to download</a>
+  <header class="site-header">
+    <div class="wrap brand">
+      <img src="assets/netvoice-logo.svg" alt="" width="48" height="48">
+      <div>
+        <p class="brand-name">NetVoice</p>
+        <p class="brand-tag">Offline Wi-Fi Walkie-Talkie</p>
+      </div>
+      <nav aria-label="Sections">
+        <a href="#features">Features</a>
+        <a href="#install">Install</a>
+        <a href="#security">Security</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero wrap" aria-labelledby="hero-title">
+      <div class="hero-text">
+        <h1 id="hero-title">Push-to-talk voice over your school's Wi-Fi</h1>
+        <p class="lead">NetVoice allows faculty and school personnel to directly contact OJT trainees when classrooms
+          require televisions, computers, equipment setup, troubleshooting or other technical assistance, reducing
+          unnecessary visits to the computer laboratory.</p>
+        <p class="byline">Developed by <strong>Ronald C. Arias</strong></p>
+      </div>
+
+      <div class="card release" id="download" aria-live="polite">
+        <h2>Download for Android</h2>
+        <p class="status" id="release-status">Checking the latest stable release…</p>
+        <dl class="facts" id="release-facts" hidden>
+          <div><dt>Latest stable version</dt><dd id="release-version">—</dd></div>
+          <div><dt>Published</dt><dd id="release-date">—</dd></div>
+          <div><dt>File</dt><dd><code>netvoice.apk</code> <span id="release-size"></span></dd></div>
+          <div class="wide"><dt>SHA-256</dt><dd><code id="release-sha" class="hash">—</code></dd></div>
+        </dl>
+        <a class="button primary" id="download-button"
+           href="https://github.com/boyax18/NetVoice/releases/latest/download/netvoice.apk">Download netvoice.apk</a>
+        <p class="small">Android 8.0 or newer. Free. No account needed.
+          <a id="release-page" href="https://github.com/boyax18/NetVoice/releases/latest">Release page</a></p>
+        <noscript><p class="small">The button always downloads the latest approved stable release from GitHub.</p></noscript>
+      </div>
+    </section>
+
+    <section class="wrap qr-strip" aria-labelledby="qr-title">
+      <img src="assets/netvoice-qr.svg" alt="QR code for https://boyax18.github.io/NetVoice/" width="160" height="160">
+      <div>
+        <h2 id="qr-title">Scan to open this page on a phone</h2>
+        <p>The QR code always points to <strong>boyax18.github.io/NetVoice</strong>, so it stays valid for every future
+          release. <a href="print.html">Printable installation sheet</a></p>
+      </div>
+    </section>
+
+    <section class="wrap" id="features" aria-labelledby="features-title">
+      <h2 id="features-title">Features</h2>
+      <ul class="grid">
+        <li><h3>Works without internet</h3><p>Voice travels only over the local Wi-Fi network to a NetVoice server on a laptop. No mobile data or internet is needed to talk.</p></li>
+        <li><h3>Push-to-talk</h3><p>Press and hold to speak, release to listen. One speaker at a time per channel, with the current speaker shown.</p></li>
+        <li><h3>Groups and private calls</h3><p>Join group channels or call one person. Invitations let people in a channel accept or decline.</p></li>
+        <li><h3>Background Listening</h3><p>Optional: keep hearing your channel with the screen locked, with Mute and Disconnect in the notification.</p></li>
+        <li><h3>Automatic updates</h3><p>The app checks this release page, notifies you of new versions and verifies every update before Android installs it.</p></li>
+        <li><h3>2.4 GHz and 5 GHz</h3><p>Uses the existing Wi-Fi network your phones already join. No special hardware.</p></li>
+      </ul>
+    </section>
+
+    <section class="wrap two-col" aria-labelledby="req-title">
+      <div>
+        <h2 id="req-title">Requirements</h2>
+        <ul class="list">
+          <li>Android 8.0 (API 26) or newer, with a microphone.</li>
+          <li>A Wi-Fi network shared with a laptop running the NetVoice server (Python 3.11+).</li>
+          <li>The server's IPv4 address, shown in the server window.</li>
+          <li>Internet (Wi-Fi or mobile data) only to download NetVoice and its updates.</li>
+        </ul>
+      </div>
+      <div id="install">
+        <h2>Install</h2>
+        <ol class="list">
+          <li>Tap <strong>Download netvoice.apk</strong> on your Android phone.</li>
+          <li>Open the downloaded file. If Android asks, allow your browser to <em>install unknown apps</em>.</li>
+          <li>Tap <strong>Install</strong>, then <strong>Open</strong>.</li>
+          <li>Enter your name and the server IP address, then tap <strong>Connect</strong>. Allow the microphone when asked.</li>
+          <li>Later versions arrive in the app: <em>Settings › Application Updates</em>.</li>
+        </ol>
+        <p class="note"><strong>Upgrading from NetVoice 1.3.0 or earlier?</strong> Those versions were signed with a
+          development key. Uninstall the old app once, then install this one. You will need to enter your name and
+          server address again. Future updates keep your settings.</p>
+      </div>
+    </section>
+
+    <section class="wrap" aria-labelledby="notes-title">
+      <h2 id="notes-title">Release notes</h2>
+      <div class="card notes" id="release-notes">Release notes appear here for the latest approved stable release.</div>
+    </section>
+
+    <section class="wrap" id="security" aria-labelledby="security-title">
+      <h2 id="security-title">Security and privacy</h2>
+      <ul class="grid">
+        <li><h3>Signed and verified</h3><p>Every official APK is signed with the NetVoice release key. Before installing an update, the app checks the release signature, the SHA-256 checksum, the package name and the signing certificate, and Android asks you to confirm.</p></li>
+        <li><h3>No accounts or tracking</h3><p>NetVoice has no accounts, advertising or analytics, and it does not record or store voice. This page sets no cookies; it asks GitHub's public API for the latest release.</p></li>
+        <li><h3>Your voice stays on the LAN</h3><p>Voice goes only between the phones and your NetVoice server. Update checks contact GitHub over HTTPS and never the NetVoice server.</p></li>
+        <li><h3>Use trusted networks</h3><p>NetVoice voice traffic is not encrypted yet. Use it on networks your school trusts and permits.</p></li>
+      </ul>
+      <p class="small">Official signing certificate (SHA-256):
+        <code class="hash">c7:f5:57:11:e3:a1:f3:4d:2b:f9:8b:12:ba:e9:87:bb:66:82:79:f4:14:e0:0b:21:46:14:b0:77:11:cb:90:3c</code></p>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <p>NetVoice — Offline Wi-Fi Walkie-Talkie Communication System · Developed by Ronald C. Arias</p>
+      <p><a href="https://github.com/boyax18/NetVoice">Source code on GitHub</a> ·
+        <a href="https://github.com/boyax18/NetVoice/releases/latest">Latest release</a> ·
+        <a href="print.html">Printable installation sheet</a></p>
+    </div>
+  </footer>
+</body>
+</html>

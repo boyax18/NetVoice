@@ -1,0 +1,390 @@
+"""Tests for the NetVoice release tooling. Keys are throwaway keys generated per run with keytool."""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import releaselib as rl  # noqa: E402
+
+PRODUCTION_CERT = "c7f55711e3a1f34d2bf98b12bae987bb668279f414e00b214614b07711cb903c"
+NOTES = rl.ROOT / "release" / "notes" / "1.4.0.md"
+
+
+def target(**overrides) -> rl.Target:
+    values = dict(channel="stable", version_name="1.4.0", version_code=11, tag="v1.4.0", output=Path("."), notes=NOTES)
+    values.update(overrides)
+    return rl.Target(**values)
+
+
+def java_available() -> bool:
+    try:
+        rl.find_java()
+        return True
+    except rl.ReleaseError:
+        return False
+
+
+class TargetValidationTest(unittest.TestCase):
+    def test_official_plan_is_valid(self):
+        plan = rl.load_plan(rl.ROOT / "release" / "plans" / "1.4.0.json")
+        self.assertEqual([(t.channel, t.version_name, t.version_code, t.tag) for t in plan], [
+            ("test", "1.4.0-test.1", 9, "update-test"),
+            ("test", "1.4.0-test.2", 10, "update-test"),
+            ("stable", "1.4.0", 11, "v1.4.0"),
+        ])
+        for entry in plan:
+            self.assertEqual([], rl.validate_target(entry), entry.label)
+        self.assertEqual("release", plan[-1].output.name)
+
+    def test_release_identity_rules(self):
+        self.assertEqual([], rl.validate_target(target()))
+        cases = {
+            "prerelease name on stable": target(version_name="1.4.0-rc.1", tag="v1.4.0-rc.1"),
+            "malformed name": target(version_name="1.4", tag="v1.4"),
+            "not above 1.3.0": target(version_code=8),
+            "wrong stable tag": target(tag="1.4.0"),
+            "test without suffix": target(channel="test", tag="update-test"),
+            "test with wrong tag": target(channel="test", version_name="1.4.0-test.1", tag="v1.4.0-test.1"),
+            "unknown channel": target(channel="beta"),
+            "missing notes": target(notes=Path("missing-notes.md")),
+        }
+        for name, case in cases.items():
+            self.assertTrue(rl.validate_target(case), name)
+
+    def test_plan_rejects_stable_below_test_builds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = Path(tmp) / "plan.json"
+            plan.write_text(json.dumps({"targets": [
+                {"channel": "test", "version_name": "1.4.0-test.1", "version_code": 12, "tag": "update-test",
+                 "output": "x", "notes": "release/notes/1.4.0-test.md"},
+                {"channel": "stable", "version_name": "1.4.0", "version_code": 11, "tag": "v1.4.0",
+                 "output": "y", "notes": "release/notes/1.4.0.md"},
+            ]}), encoding="utf-8")
+            with self.assertRaises(rl.ReleaseError):
+                rl.load_plan(plan)
+
+
+class MetadataTest(unittest.TestCase):
+    trust = rl.Trust({PRODUCTION_CERT}, {})
+
+    def make(self, **overrides) -> dict:
+        data = rl.build_metadata(target(), apk_size=4_000_000, apk_sha256="ab" * 32, min_sdk=26, signing_cert=PRODUCTION_CERT,
+                                 notes="Notes", published_at=datetime(2026, 12, 15, 8, 0, 5, 123, tzinfo=timezone.utc))
+        document = json.loads(data)
+        document.update(overrides)
+        return document
+
+    def validate(self, document: dict, channel: str = "stable") -> dict:
+        return rl.validate_metadata(json.dumps(document).encode(), channel, self.trust)
+
+    def test_metadata_contains_every_required_field(self):
+        document = self.make()
+        self.assertEqual(document, {
+            "schema_version": 1, "channel": "stable", "package_name": "com.netvoice.app", "version_name": "1.4.0",
+            "version_code": 11, "min_sdk": 26, "apk_size": 4_000_000, "apk_sha256": "ab" * 32,
+            "apk_url": "https://github.com/boyax18/NetVoice/releases/download/v1.4.0/netvoice.apk",
+            "signing_cert_sha256": PRODUCTION_CERT, "published_at": "2026-12-15T08:00:05Z", "release_notes": "Notes",
+        })
+        self.validate(document)
+
+    def test_rules_mirror_the_app(self):
+        bad = {
+            "channel": self.make(channel="test"),
+            "package": self.make(package_name="com.example"),
+            "prerelease on stable": self.make(version_name="1.4.0-test.1"),
+            "string code": self.make(version_code="11"),
+            "boolean code": self.make(version_code=True),
+            "zero code": self.make(version_code=0),
+            "other repository": self.make(apk_url="https://github.com/x/NetVoice/releases/download/v1.4.0/netvoice.apk"),
+            "latest url": self.make(apk_url="https://github.com/boyax18/NetVoice/releases/latest/download/netvoice.apk"),
+            "uppercase name": self.make(apk_url="https://github.com/boyax18/NetVoice/releases/download/v1.4.0/NetVoice.apk"),
+            "untrusted cert": self.make(signing_cert_sha256="11" * 32),
+            "bad sha": self.make(apk_sha256="xyz"),
+            "too large": self.make(apk_size=rl.MAX_APK_BYTES + 1),
+            "bad date": self.make(published_at="15 December 2026"),
+            "long notes": self.make(release_notes="x" * (rl.MAX_RELEASE_NOTES + 1)),
+            "schema": self.make(schema_version=2),
+        }
+        for name, document in bad.items():
+            with self.assertRaises(rl.ReleaseError, msg=name):
+                self.validate(document)
+        with self.assertRaises(rl.ReleaseError):
+            rl.validate_metadata(b"[1, 2]", "stable", self.trust)
+
+    def test_tag_is_read_from_the_version_specific_url(self):
+        self.assertEqual("v1.4.0", rl.tag_of_apk_url(rl.apk_url("v1.4.0")))
+        self.assertEqual("update-test", rl.tag_of_apk_url(rl.apk_url("update-test")))
+
+
+class SignatureDocumentTest(unittest.TestCase):
+    def test_round_trip_matches_the_documented_format(self):
+        der = base64.b64encode(b"\x30" + b"\x01" * 70).decode()
+        data = rl.signature_document("ab" * 32, der)
+        self.assertEqual(json.loads(data), {"format": "netvoice-metadata-signature", "version": 1,
+                                            "algorithm": "ECDSA_P256_SHA256", "key_id": "ab" * 32, "signature": der})
+        self.assertEqual(("ab" * 32, der), rl.parse_signature_document(data))
+
+    def test_malformed_documents_are_rejected(self):
+        good = json.loads(rl.signature_document("ab" * 32, base64.b64encode(b"\x30" * 70).decode()))
+        variants = [dict(good, format="x"), dict(good, version=2), dict(good, algorithm="RSA"), dict(good, signature=""),
+                    dict(good, signature="!!"), dict(good, signature=base64.b64encode(b"x" * 100).decode()),
+                    {k: v for k, v in good.items() if k != "key_id"}]
+        for variant in variants:
+            with self.assertRaises(rl.ReleaseError, msg=str(variant)):
+                rl.parse_signature_document(json.dumps(variant).encode())
+        with self.assertRaises(rl.ReleaseError):
+            rl.parse_signature_document(b"not json")
+
+
+class ChecksumTest(unittest.TestCase):
+    def test_sums_detect_modification_and_refuse_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            (directory / "a.bin").write_bytes(b"alpha")
+            (directory / "b.bin").write_bytes(b"beta")
+            rl.write_sums(directory, ["a.bin", "b.bin"])
+            self.assertEqual(["a.bin", "b.bin"], rl.check_sums(directory))
+            self.assertIn("8ed3f6ad685b959ead7022518e1af76cd816f8e8ec7ccdda1ed4018e8f2223f8  a.bin",
+                          (directory / rl.SUMS_NAME).read_text())
+            (directory / "b.bin").write_bytes(b"BETA")
+            with self.assertRaises(rl.ReleaseError):
+                rl.check_sums(directory)
+            (directory / rl.SUMS_NAME).write_text(f"{'0' * 64}  ../outside.txt\n")
+            with self.assertRaises(rl.ReleaseError):
+                rl.check_sums(directory)
+
+
+class TrustFileTest(unittest.TestCase):
+    def test_repository_trust_anchor_is_the_production_certificate(self):
+        trust = rl.load_trust()
+        self.assertEqual({PRODUCTION_CERT}, trust.certificates)
+        for kid, spki in trust.metadata_keys.items():
+            self.assertTrue(rl.is_p256_spki(base64.b64decode(spki)))
+            self.assertEqual(kid, rl.key_id(base64.b64decode(spki)))
+
+    def test_public_certificate_file_matches_the_fingerprint(self):
+        pem = (rl.TRUST_DIR / "netvoice-release-certificate.pem").read_text(encoding="ascii")
+        der = base64.b64decode("".join(line for line in pem.splitlines() if not line.startswith("-----")))
+        self.assertEqual(PRODUCTION_CERT, rl.hashlib.sha256(der).hexdigest())
+
+    def test_trust_directory_holds_no_private_material(self):
+        self.assertEqual([], rl.scan_for_secrets([p for p in rl.TRUST_DIR.iterdir() if p.is_file()]))
+
+
+class SecretScanTest(unittest.TestCase):
+    def test_passwords_private_keys_and_keystores_are_found(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            (directory / "clean.json").write_text("{}")
+            (directory / "leak.txt").write_text("password is Hunter2-secret")
+            (directory / "key.pem").write_text("-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n")
+            (directory / "store.p12").write_bytes(b"\x30\x82")
+            with zipfile.ZipFile(directory / "app.apk", "w") as apk:
+                apk.writestr("classes.dex", "Hunter2-secret".encode("utf-16-le"))
+                apk.writestr("assets/release.jks", b"x")
+            findings = rl.scan_for_secrets(sorted(directory.iterdir()), ["Hunter2-secret"])
+            text = "\n".join(findings)
+            self.assertNotIn("Hunter2-secret", text, "findings must never echo the secret")
+            self.assertIn("leak.txt: contains a signing password", text)
+            self.assertIn("key.pem: contains a private-key block", text)
+            self.assertIn("store.p12: keystore or private-key file", text)
+            self.assertIn("app.apk: classes.dex contains a signing password", text)
+            self.assertIn("app.apk: contains assets/release.jks", text)
+            self.assertNotIn("clean.json", text)
+
+
+@unittest.skipUnless(java_available(), "JDK not available")
+class JavaToolTest(unittest.TestCase):
+    """End-to-end signing with throwaway keystores, exactly as prepare_release.py drives the Java helper."""
+
+    password = "throwaway-only-123"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp())
+        keytool = rl.find_java().with_name("keytool.exe" if os.name == "nt" else "keytool")
+
+        def generate(store: str, *options: str) -> Path:
+            path = cls.tmp / store
+            subprocess.run([str(keytool), "-genkeypair", *options, "-dname", "CN=throwaway", "-validity", "2",
+                            "-keystore", str(path), "-storepass", cls.password, "-keypass", cls.password],
+                           check=True, capture_output=True)
+            return path
+
+        cls.metadata = generate("meta.p12", "-keyalg", "EC", "-groupname", "secp256r1", "-alias", "meta", "-storetype", "PKCS12")
+        cls.other = generate("other.p12", "-keyalg", "EC", "-groupname", "secp256r1", "-alias", "meta", "-storetype", "PKCS12")
+        cls.p384 = generate("p384.p12", "-keyalg", "EC", "-groupname", "secp384r1", "-alias", "meta", "-storetype", "PKCS12")
+        cls.apk = generate("apk.jks", "-keyalg", "RSA", "-keysize", "2048", "-alias", "apk", "-storetype", "JKS")
+        der = subprocess.run([str(keytool), "-exportcert", "-alias", "apk", "-keystore", str(cls.apk), "-storepass", cls.password],
+                             check=True, capture_output=True).stdout
+        cls.apk_cert = rl.hashlib.sha256(der).hexdigest()
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def secret(self, name="NETVOICE_METADATA_PASSWORD", value=None):
+        return {name: value or self.password}
+
+    def key(self, store: Path) -> tuple[str, str]:
+        kid, spki = rl.java_tool(["metadata-public-key", "--keystore", str(store), "--alias", "meta"], self.secret()).split()
+        return kid, spki
+
+    def test_public_key_export_is_p256_with_matching_key_id(self):
+        kid, spki = self.key(self.metadata)
+        self.assertTrue(rl.is_p256_spki(base64.b64decode(spki)))
+        self.assertEqual(kid, rl.key_id(base64.b64decode(spki)))
+        self.assertEqual(kid, rl.java_tool(["key-id", "--spki", spki]))
+
+    def test_non_p256_keys_are_refused(self):
+        with self.assertRaises(rl.ReleaseError):
+            rl.java_tool(["metadata-public-key", "--keystore", str(self.p384), "--alias", "meta"], self.secret())
+
+    def test_apk_certificate_needs_the_correct_password(self):
+        self.assertEqual(self.apk_cert, rl.java_tool(["apk-certificate", "--keystore", str(self.apk), "--alias", "apk"],
+                                                     self.secret("NETVOICE_KEYSTORE_PASSWORD")))
+        with self.assertRaises(rl.ReleaseError) as caught:
+            rl.java_tool(["apk-certificate", "--keystore", str(self.apk), "--alias", "apk"],
+                         self.secret("NETVOICE_KEYSTORE_PASSWORD", "wrong-password-456"))
+        self.assertNotIn("wrong-password-456", str(caught.exception))
+        with self.assertRaises(rl.ReleaseError):
+            rl.java_tool(["apk-certificate", "--keystore", str(self.apk), "--alias", "apk"])  # no password at all
+
+    def test_establish_trust_exports_once_then_enforces_both_keys(self):
+        import prepare_release as pr
+        from unittest import mock
+        secrets = {"NETVOICE_KEYSTORE_PASSWORD": self.password, "NETVOICE_METADATA_PASSWORD": self.password}
+        load, write = rl.load_trust, rl.write_metadata_trust
+        with tempfile.TemporaryDirectory() as tmp:
+            trust_dir = Path(tmp)
+            with mock.patch.object(rl, "load_trust", lambda: load(trust_dir)), \
+                    mock.patch.object(rl, "write_metadata_trust", lambda spki: write(spki, trust_dir)), \
+                    mock.patch.object(pr, "say", lambda *_: None):
+                (trust_dir / "apk-signing-certificates.txt").write_text(PRODUCTION_CERT + "\n")
+                with self.assertRaises(rl.ReleaseError, msg="keystore certificate not trusted"):
+                    pr.establish_trust(self.apk, "apk", self.metadata, "meta", secrets)
+                self.assertFalse((trust_dir / "metadata-public-keys.txt").exists())
+
+                (trust_dir / "apk-signing-certificates.txt").write_text(self.apk_cert + "\n")
+                trust = pr.establish_trust(self.apk, "apk", self.metadata, "meta", secrets)  # first run exports
+                self.assertEqual({self.key(self.metadata)[0]}, set(trust.metadata_keys))
+                pem = (trust_dir / "netvoice-metadata-public-key.pem").read_text(encoding="ascii")
+                self.assertTrue(pem.startswith("-----BEGIN PUBLIC KEY-----"))
+                self.assertEqual([], rl.scan_for_secrets(sorted(trust_dir.iterdir()), [self.password]))
+
+                exported = (trust_dir / "metadata-public-keys.txt").read_bytes()
+                pr.establish_trust(self.apk, "apk", self.metadata, "meta", secrets)  # later runs only check
+                self.assertEqual(exported, (trust_dir / "metadata-public-keys.txt").read_bytes())
+                with self.assertRaises(rl.ReleaseError, msg="a different metadata key must be refused"):
+                    pr.establish_trust(self.apk, "apk", self.other, "meta", secrets)
+                with self.assertRaises(rl.ReleaseError, msg="wrong password"):
+                    pr.establish_trust(self.apk, "apk", self.metadata, "meta",
+                                       dict(secrets, NETVOICE_METADATA_PASSWORD="wrong-password-789"))
+
+    def prepared(self, directory: Path, store: Path) -> rl.Trust:
+        kid, spki = self.key(self.metadata)
+        trust = rl.Trust({PRODUCTION_CERT}, {kid: spki})
+        apk = directory / rl.APK_NAME
+        with zipfile.ZipFile(apk, "w") as archive:
+            archive.writestr("AndroidManifest.xml", b"placeholder")
+        t = target(output=directory)
+        (directory / rl.METADATA_NAME).write_bytes(rl.build_metadata(
+            t, apk_size=apk.stat().st_size, apk_sha256=rl.sha256_file(apk), min_sdk=26, signing_cert=PRODUCTION_CERT, notes="n"))
+        signature = rl.java_tool(["sign", "--keystore", str(store), "--alias", "meta", "--in", str(directory / rl.METADATA_NAME)],
+                                 self.secret())
+        signer_kid = self.key(store)[0]
+        (directory / rl.SIGNATURE_NAME).write_bytes(rl.signature_document(signer_kid, signature))
+        rl.write_sums(directory, [rl.APK_NAME, rl.METADATA_NAME, rl.SIGNATURE_NAME])
+        return trust
+
+    def test_prepared_release_verifies_and_tampering_is_caught(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            trust = self.prepared(directory, self.metadata)
+            passed = rl.verify_release_dir(directory, "stable", "v1.4.0", trust, check_apk_tools=False)
+            self.assertTrue(any("verifies with trusted metadata key" in line for line in passed))
+            with self.assertRaises(rl.ReleaseError):
+                rl.verify_release_dir(directory, "stable", "v1.4.1", trust, check_apk_tools=False)  # wrong tag
+            with self.assertRaises(rl.ReleaseError):
+                rl.verify_release_dir(directory, "test", "v1.4.0", trust, check_apk_tools=False)  # wrong channel
+            metadata = directory / rl.METADATA_NAME
+            metadata.write_bytes(metadata.read_bytes().replace(b'"version_code": 11', b'"version_code": 99'))
+            rl.write_sums(directory, [rl.APK_NAME, rl.METADATA_NAME, rl.SIGNATURE_NAME])
+            with self.assertRaises(rl.ReleaseError) as caught:
+                rl.verify_release_dir(directory, "stable", "v1.4.0", trust, check_apk_tools=False)
+            self.assertIn("does not verify", str(caught.exception))
+
+    def test_metadata_signed_by_an_untrusted_key_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            trust = self.prepared(directory, self.other)
+            with self.assertRaises(rl.ReleaseError) as caught:
+                rl.verify_release_dir(directory, "stable", "v1.4.0", trust, check_apk_tools=False)
+            self.assertIn("not in release/trust", str(caught.exception))
+
+    def test_modified_apk_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            trust = self.prepared(directory, self.metadata)
+            with (directory / rl.APK_NAME).open("ab") as apk:
+                apk.write(b"tampered")
+            rl.write_sums(directory, [rl.APK_NAME, rl.METADATA_NAME, rl.SIGNATURE_NAME])
+            with self.assertRaises(rl.ReleaseError) as caught:
+                rl.verify_release_dir(directory, "stable", "v1.4.0", trust, check_apk_tools=False)
+            self.assertIn("does not match", str(caught.exception))
+
+
+def build_tools_available() -> bool:
+    try:
+        rl.find_build_tools()
+        return True
+    except rl.ReleaseError:
+        return False
+
+
+@unittest.skipUnless(java_available() and build_tools_available(), "JDK or Android build-tools not available")
+class PasswordPromptTest(unittest.TestCase):
+    def test_password_commands_refuse_without_an_interactive_console_and_never_wait(self):
+        plan = ["--plan", str(rl.ROOT / "release" / "plans" / "1.4.0.json")]
+        for command in (["build", *plan, "--only", "stable"], ["keys"]):
+            with tempfile.TemporaryDirectory() as tmp:
+                stand_in = Path(tmp) / "stand-in.bin"  # only has to exist; the tool must stop before opening it
+                stand_in.write_bytes(b"x")
+                env = rl.public_env()
+                env["NETVOICE_KEYSTORE_PASSWORD"] = "must-not-be-used"
+                result = subprocess.run(
+                    [sys.executable, str(rl.TOOLS / "prepare_release.py"), *command,
+                     "--keystore", str(stand_in), "--metadata-keystore", str(stand_in)],
+                    stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120, env=env, cwd=rl.ROOT)
+            self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+            self.assertIn("interactive PowerShell or Command Prompt", result.stderr)
+            self.assertNotIn("must-not-be-used", result.stdout + result.stderr)
+            self.assertNotIn("[trust]", result.stdout, "no keystore may be opened without typed passwords")
+
+
+class GoldenFixtureTest(unittest.TestCase):
+    """The fixture the Android tests verify was produced by this tooling; it must keep verifying here too."""
+
+    fixture = rl.ROOT / "android" / "app" / "src" / "test" / "resources" / "update-fixture"
+
+    @unittest.skipUnless(java_available(), "JDK not available")
+    def test_fixture_verifies(self):
+        kid, spki = rl._lines(self.fixture / "metadata-public-keys.txt")[0].split()
+        trust = rl.Trust({PRODUCTION_CERT}, {kid: spki})
+        self.assertEqual(kid, rl.verify_signature(self.fixture / "version.json", self.fixture / "version.json.sig", trust))
+        self.assertEqual(12, rl.validate_metadata((self.fixture / "version.json").read_bytes(), "stable", trust)["version_code"])
+
+
+if __name__ == "__main__":
+    unittest.main()

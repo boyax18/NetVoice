@@ -1,0 +1,73 @@
+# Automated tests only. This workflow never signs, tags, uploads or publishes anything: official NetVoice
+# releases are prepared locally and published manually by the owner (documentation/RELEASE.md).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: Python server, release-tool, QR and website tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Communication server tests
+        run: python -m unittest discover -s server/tests -v
+      - name: Release tooling, QR code and website tests (throwaway keys only)
+        run: python -m unittest discover -s release/tools/tests -v
+
+  android:
+    name: Android unit tests, debug build and release guard
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install Android SDK platform 37 and build-tools 36.0.0
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-37.0" "build-tools;36.0.0" > /dev/null
+      - name: JVM unit tests and debug APK
+        working-directory: android
+        run: ./gradlew --no-daemon --console=plain :app:testDebugUnitTest :app:assembleDebug
+      - name: A release build without production signing must be refused
+        working-directory: android
+        run: |
+          if ./gradlew --no-daemon --console=plain :app:assembleRelease > release-guard.log 2>&1; then
+            echo "assembleRelease succeeded without the production keystore" >&2
+            exit 1
+          fi
+          grep -q "Release build refused" release-guard.log
+          echo "Release build correctly refused without production signing."
+      - name: Release plan check (no keys, no passwords)
+        run: python release/tools/prepare_release.py check --plan release/plans/1.4.0.json --skip-keystores
