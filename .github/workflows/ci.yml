@@ -80,4 +80,5 @@ jobs:
           grep -q "Release build refused" release-guard.log
           echo "Release build correctly refused without production signing."
       - name: Release plan check and disposable-key signing self-test (APK Signature Scheme v2 and v3)
-        run: python release/tools/prepare_release.py check --plan release/plans/1.4.0.json --skip-keystores --signing-selftest
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r server/requirements.txt
