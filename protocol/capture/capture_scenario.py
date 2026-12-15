@@ -116,10 +116,27 @@ def main(argv: list[str]) -> None:
             # Stop now instead of after 45 s, so whatever uses 6000/6001 next is not recorded.
             cap.terminate()
             cap.wait(timeout=10)
-            options.out.unlink(missing_ok=True)
-            print("scenario failed: capture stopped and", options.out, "deleted", file=sys.stderr)
+            discard_capture(options.out)
     cap.wait(timeout=60)
     print("capture", options.out, options.out.stat().st_size, "bytes")
+
+
+def discard_capture(out: Path, attempts: int = 25, pause: float = 0.2) -> None:
+    """Delete an incomplete capture without hiding the scenario's own error.
+
+    On Windows tshark records through a dumpcap child that can hold the file for a moment after tshark is
+    terminated, so deletion is retried for about 5 s. If the file still cannot be deleted, say so plainly.
+    """
+    for _ in range(attempts):
+        try:
+            out.unlink(missing_ok=True)
+        except PermissionError:
+            time.sleep(pause)
+            continue
+        print("scenario failed: capture stopped and", out, "deleted", file=sys.stderr)
+        return
+    print("scenario failed: capture stopped, but", out, "could not be deleted because another process still "
+          "holds it. It is incomplete: delete it and do not use it as evidence", file=sys.stderr)
 
 
 if __name__ == "__main__":
