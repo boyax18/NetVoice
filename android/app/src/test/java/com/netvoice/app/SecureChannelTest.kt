@@ -6,10 +6,12 @@ import com.netvoice.app.net.IdentityProblem
 import com.netvoice.app.net.SecureChannel
 import com.netvoice.app.net.SecureChannelException
 import com.netvoice.app.net.SecureFailure
+import com.netvoice.app.net.ServerIdentity
 import com.netvoice.app.protocol.Framing
 import org.json.JSONObject
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.BeforeClass
@@ -173,9 +175,18 @@ class SecureChannelTest {
 
     @Test(timeout = 20000)
     fun aClientAuthOnlyCertificateIsNotAServerCertificate() {
-        val (port, _) = tlsServer(listOf(certificates.getValue("client-auth-only"), ca))
-        val problem = expectFailure(port, SecureFailure.IDENTITY).identity
-        assertTrue("$problem", problem == IdentityProblem.UNTRUSTED || problem == IdentityProblem.NOT_A_SERVER_CERTIFICATE)
+        // V-04: the platform trust manager refuses this chain before the NetVoice checks; the reason is still named.
+        val (port, server) = tlsServer(listOf(certificates.getValue("client-auth-only"), ca))
+        assertEquals(IdentityProblem.NOT_A_SERVER_CERTIFICATE, expectFailure(port, SecureFailure.IDENTITY).identity)
+        val side = server.get(10, TimeUnit.SECONDS)
+        assertTrue("the client must abort inside the handshake", !side.handshake && side.firstFrame == null)
+    }
+
+    @Test
+    fun onlyAnExtendedKeyUsageWithoutServerAuthIsReportedAsSuch() {
+        assertTrue(ServerIdentity.excludesServerAuth(certificates.getValue("client-auth-only")))
+        assertFalse(ServerIdentity.excludesServerAuth(certificates.getValue("valid")))
+        assertFalse("no extension at all is left to the NetVoice checks", ServerIdentity.excludesServerAuth(ca))
     }
 
     @Test(timeout = 20000)

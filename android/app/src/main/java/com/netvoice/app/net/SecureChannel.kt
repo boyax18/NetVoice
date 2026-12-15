@@ -198,7 +198,9 @@ class SecureChannel(trusted: List<X509Certificate>, private val withdrawn: Set<S
             try {
                 base.checkServerTrusted(chain, authType)
             } catch (e: CertificateException) {
-                reject(IdentityProblem.UNTRUSTED, e)
+                // The platform also refuses a leaf whose extended key usage excludes serverAuth (V-04): name that
+                // reason. Either way the connection is refused here.
+                reject(if (ServerIdentity.excludesServerAuth(leaf)) IdentityProblem.NOT_A_SERVER_CERTIFICATE else IdentityProblem.UNTRUSTED, e)
             }
             ServerIdentity.problem(leaf, host, withdrawn)?.let { reject(it) }
         }
@@ -279,6 +281,16 @@ internal object ServerIdentity {
         }
         val addresses = names.orEmpty().filter { it.size >= 2 && it[0] == IP_ADDRESS_NAME }.mapNotNull { it[1] as? String }
         return if (addresses.any { Validation.ipv4(it) == host.hostAddress }) null else IdentityProblem.WRONG_ADDRESS
+    }
+
+    /** True when [leaf] has an extended key usage extension that does not allow serverAuth. */
+    fun excludesServerAuth(leaf: X509Certificate): Boolean {
+        val usages = try {
+            leaf.extendedKeyUsage
+        } catch (e: CertificateParsingException) {
+            return false
+        }
+        return usages != null && SERVER_AUTH !in usages
     }
 }
 
