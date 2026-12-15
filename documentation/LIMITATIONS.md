@@ -32,7 +32,7 @@
 
 ## Verification gaps (update as tests are performed)
 
-- **1.4.0 updater:** automated tests only. No production-signed build has been installed on a phone, no update has been performed through GitHub, and the website and QR code are not yet published. See `UPDATER_TRACKER.md`.
+- **1.4.0 updater:** 1.4.0 is published and the website and QR destination are live. The public APK was installed on one physical phone (owner report). Automatic update installation was verified on the native Windows emulator with an isolated signed feed; it has not been tested on a physical phone, and no update has yet been delivered to a phone by the live GitHub release. The hosted CI emulator diagnostic still fails before installer confirmation. See `UPDATER_TRACKER.md`.
 
 See `IMPLEMENTATION_TRACKER.md` and `TEST_REPORT.md` for current status.
 

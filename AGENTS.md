@@ -27,9 +27,19 @@ The owner authorized continuous execution of the NetVoice 1.4.0 automatic-update
 
 **1.4.0 scope limits.** Do not modify SmartMic, change the Python communication backend unnecessarily, change TCP 6000/UDP 6001 or the protocol, modify Docker deployment, or touch firewall, router, DHCP, DNS, VLAN or routing configuration. No Firebase, paid services or new application database. Do not bypass Android security or implement silent installation. TCP/UDP communication encryption is reserved for NetVoice 1.5.0.
 
+## NetVoice 1.5.0 authorization (2026-12-15)
+
+Task 1 (NetVoice 1.4.0) is closed and accepted under the revised acceptance criteria. The owner authorized Task 2, communication encryption, as ENC-01 through ENC-18, tracked in `documentation/ENCRYPTION_TRACKER.md`: inspection, threat model and architecture, local implementation, automated, emulator and local security tests, documentation, local commits and local release and deployment preparation. Present the security architecture and obtain owner approval before any irreversible protocol, trust-model or dependency decision (`documentation/SECURITY_ARCHITECTURE.md`). Request owner participation only for material architecture decisions, sensitive credentials, required hardware, publication, deployment or genuine blockers.
+
+- Use established protocols and maintained libraries only: no custom cryptographic primitives and no ad hoc key-exchange protocol. Never disable certificate verification, never add a plaintext fallback, and never claim end-to-end encryption or that the system is fully secure.
+- Communication keys are separate from `netvoice-release.jks` and `netvoice-metadata.p12`, which must not be regenerated, replaced, exposed or repurposed. No private key, password or secret in Git, logs, command lines or GitHub Actions; automated tests use disposable credentials.
+- The manual publication policy above applies unchanged to 1.5.0: do not publish 1.5.0 before the owner approves coordinated server deployment readiness.
+- **School server (192.168.3.32) safety.** The server is school property hosting unrelated Docker applications. Do not access or deploy to it; do not modify, stop, restart, remove or replace containers or services; do not change firewall, router, DHCP, DNS, VLAN, routing or IP settings; do not use sudo, bypass access restrictions, expose ports or touch unrelated systems, databases or files; do not interrupt users. Rehearse deployment locally. Actual deployment requires separate owner and school administrator authorization.
+- Keep TCP 6000 and UDP 6001 unless a change is technically necessary and separately approved. Capture packets only on locally controlled devices and networks, never unrelated school traffic.
+
 ## Engineering requirements
 
-- Work within the authorized tasks (ENV-04 through FIN-03, and UPD-01 through UPD-13) and the approved scope in `documentation/PROJECT_SCOPE.md`.
+- Work within the authorized tasks (ENV-04 through FIN-03, UPD-01 through UPD-13, and ENC-01 through ENC-18) and the approved scope in `documentation/PROJECT_SCOPE.md`.
 - Inspect the relevant workspace and current Git state before changing files. Preserve existing functionality and unrelated user data.
 - Resolve conflicting requirements against the approved project scope and record material technical decisions in `documentation/DECISIONS.md`.
 - Keep changes focused, maintainable, and consistent with the native Kotlin Android client and Python standard-library server.
@@ -44,7 +54,7 @@ The owner authorized continuous execution of the NetVoice 1.4.0 automatic-update
 - Report the exact commands and actual test/build/device results. Identify owner-supplied evidence separately from agent-revalidated evidence.
 - Do not fabricate metrics, test results, compatibility claims, or completion.
 - State blockers and limitations plainly. Do not claim completion until the task's acceptance criteria have been verified.
-- Use the 32 IDs in `documentation/IMPLEMENTATION_TRACKER.md` as the fixed overall progress denominator; do not add or rename task IDs without owner authorization. (The owner authorized replacing MON-01 … MON-04 with SES-01 … SES-04 and redefining UI-03 on 2026-12-09.) The 1.4.0 updater uses its own fixed denominator of 13 (UPD-01 … UPD-13) in `documentation/UPDATER_TRACKER.md`; report implementation, automated verification, physical verification, manual preparation and release readiness separately.
+- Use the 32 IDs in `documentation/IMPLEMENTATION_TRACKER.md` as the fixed overall progress denominator; do not add or rename task IDs without owner authorization. (The owner authorized replacing MON-01 … MON-04 with SES-01 … SES-04 and redefining UI-03 on 2026-12-09.) The 1.4.0 updater uses its own fixed denominator of 13 (UPD-01 … UPD-13) in `documentation/UPDATER_TRACKER.md`; report implementation, automated verification, physical verification, manual preparation and release readiness separately. The 1.5.0 encryption work uses a fixed denominator of 18 (ENC-01 … ENC-18) in `documentation/ENCRYPTION_TRACKER.md`; report implementation, automated, emulator and physical verification and deployment separately.
 - Label evidence as automated (simulated clients), single physical phone, or multi-phone physical. Never present simulated or emulator results as physical-device verification.
 - A second physical phone is required for end-to-end voice verification; three devices for one-speaker/multi-listener and four for two concurrent two-person sessions.
 - Do not disable Windows Firewall. Request authorization before creating any narrowly scoped firewall rule.

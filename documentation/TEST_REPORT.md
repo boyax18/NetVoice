@@ -1,6 +1,40 @@
 # Test report
 
-Evidence labels: **[auto]** automated/simulated clients, **[1-phone]** one physical phone, **[N-phone]** several physical phones, **[owner]** owner-supplied.
+Evidence labels: **[auto]** automated/simulated clients, **[emulator]** Android virtual device, **[1-phone]** one physical phone, **[N-phone]** several physical phones, **[owner]** owner-supplied, **[agent]** checked by the agent on this laptop.
+
+## NetVoice 1.5.0 Task 2 baseline (ENC-01, 2026-12-15)
+
+Repository `C:/Users/ronal/Documents/NetVoice`, branch `main` at `478c0c1`, clean working tree, identical to `origin/main` and to the published tag `v1.4.0` (`git ls-remote origin`). Windows 11, Python 3.13.7 (`ssl`: OpenSSL 3.0.16, TLS 1.3 available, no keying-material exporter), pyca/cryptography not installed, TShark/dumpcap with the Npcap loopback adapter. Task status: `ENCRYPTION_TRACKER.md`.
+
+| Check | Command (repository root) | Observed result |
+|---|---|---|
+| Python server | `python -m unittest discover -s server/tests` | **91 tests OK** (6.4 s). A first attempt from inside `server\` failed to import `test_main` (85 tests, 1 error); the documented command runs from the root |
+| Release tooling, QR and website | `python -m unittest discover -s release/tools/tests` | **40 tests OK** |
+| Android JVM | `gradlew.bat --no-daemon -q testDebugUnitTest` (from `android\`) | **101 tests, 0 failures, 0 errors, 0 skipped** (20 result files) |
+| Baseline total | — | **232 tests passed**, matching the reported 91 + 101 + 40 |
+| Committed 1.4.0 artifacts | `python release/tools/prepare_release.py verify release --channel stable --tag v1.4.0` | **VERIFIED**: checksums, metadata signature (key `d1e4547f…8b0c`), size and SHA-256, v2+v3 with single signer `c7f55711…903c`, `com.netvoice.app` 1.4.0 (11), no key material |
+| Protocol-1 packet capture **[auto]** | `python protocol/capture/capture_scenario.py <repo> documentation/evidence/ENC-13/baseline-protocol1-loopback.pcapng <log>` then `python protocol/capture/analyze_capture.py …` | Server 1.3.0 bound to 127.0.0.1; capture filter `tcp port 6000 or udp port 6001` on the loopback adapter only. Two group listeners each received 100/100 frames of a 2 s tone; the private call delivered 50/50. Capture SHA-256 `ba108b85…97b1` (347,280 bytes, kept out of Git). **127/127** control messages readable, including 5 usernames, 5 `session_token` and 5 `udp_token` values; **5/5** REGISTER datagrams carry the matching `udp_token`; **400/400** audio datagrams carry the 440 Hz tone as playable PCM (tone-power ratio 1.0000; random bytes score about 0.004). Full output: `documentation/evidence/ENC-13/baseline-protocol1-analysis.txt` |
+
+The simulated clients implement the same protocol 1 as the 1.4.0 app; this is not a capture of a phone. The first capture attempt showed a pre-existing simulator defect: printing a private-call name containing "↔" to a non-UTF-8 pipe raises `UnicodeEncodeError` on Windows. The scenario now runs the simulator with UTF-8 output. The defect does not affect the protocol, the server or the app.
+
+## NetVoice 1.4.0 closure (Task 1, accepted 2026-12-15)
+
+The owner accepted Task 1 under the revised acceptance criteria. Items marked **[owner]** were reported by the owner and not independently observed by the agent; **[agent]** items were rechecked read-only on 2026-12-15.
+
+| Item | Evidence | Result |
+|---|---|---|
+| Publication | **[agent]** `gh release list` / `gh release view v1.4.0 -R boyax18/NetVoice` | "NetVoice 1.4.0", tag `v1.4.0`, **Latest**, not draft or prerelease, published 2026-12-15T09:52:14Z. Asset digests equal the committed `release/SHA256SUMS.txt` (APK `8547943a…e123`, 2,281,866 bytes) |
+| Production APK v2+v3 and signed metadata | **[agent]** `prepare_release.py verify` (above) | Verified |
+| Local regression | **[agent]** baseline above | 232 passed (91 + 101 + 40) |
+| Mandatory CI on the publication commit | **[agent]** `gh run view 49500426547` | Both jobs **success** on `478c0c1` |
+| GitHub Pages | **[agent]** `gh run list` (Deploy download website `49510632553` success); HTTPS GET `https://boyax18.github.io/NetVoice/` | **200** |
+| Public release validation | **[agent]** `gh run view 49513704908` ("Verify published artifacts") | **success** |
+| Permanent update path | **[agent]** HTTPS HEAD `…/releases/latest/download/version.json` | 302 to `…/releases/download/v1.4.0/version.json` |
+| Public download and installation on a physical phone | **[owner]** | Succeeded on a classmate's Android phone (device model and Android version not recorded) |
+| Automatic update installation | **[emulator]** native Windows AOSP Android 17 with the isolated signed HTTPS fixture (recorded below) | Passed: 9 → 10 with confirmation, settings kept |
+| Hosted emulator diagnostic | **[agent]** `gh run view 49500426644 --log-failed` | **Failed**: `INSTRUMENTATION_ABORTED: System has crashed` before installer confirmation. Diagnostic only, not a release gate |
+| Physical automatic update | — | **Not performed** (deferred by the owner) |
+| Automatic update delivered by the live GitHub release to a physical phone | — | **Not demonstrated**: needs a newer published version and a phone running 1.4.0 |
 
 ## NetVoice 1.4.0 application updates and distribution (2026-12-15)
 

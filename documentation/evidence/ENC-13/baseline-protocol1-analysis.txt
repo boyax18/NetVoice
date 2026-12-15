@@ -1,0 +1,21 @@
+capture: baseline-protocol1-loopback.pcapng
+sha256:  ba108b8562848bc730eff75be48a5178301e2ecfd58232a8709a1d28cff997b1
+size:    347280 bytes
+
+TCP 6000: 5 connections, 34999 payload bytes
+  readable protocol-1 JSON messages: 127; bytes not parseable as JSON frames: 0
+  message types: bye=5, call=1, call_accept=1, hello=5, invite=2, invite_closed=2, join=4, ping=7, pong=7, roster=60, session=22, talk_granted=2, talk_release=2, talk_request=2, welcome=5
+  readable session_token values: 5 (e.g. 391b55fe33c5...)
+  readable udp_token values: 5 (e.g. 4b3b5b5c7710...)
+  readable username values: 5 (e.g. Ana...)
+  plaintext marker hits in TCP payloads: "type":=127, "username":=10, "session_token":=5, "udp_token":=5, "resume_token":=0, "roster"=60, "talk_granted"=2, "invite"=2
+  byte entropy of TCP payload: 4.588 bits/byte
+  TLS handshake messages (type, record version, supported_version, cipher suite):
+  none
+
+UDP 6001: 410 datagrams
+  sizes: c2s 28 B x5, c2s 660 B x150, s2c 20 B x5, s2c 660 B x250
+  NV magic by (version, type): v1/t1=5, v1/t2=5, v1/t3=400
+  REGISTER tokens readable on the wire: 5; matching udp_token values read from TCP: 5
+  audio-sized datagrams: 400; 440 Hz test tone recoverable as plain PCM in 400 (100.0%); median tone-power ratio 1.0000
+  byte entropy of audio-sized datagram bodies: 7.032 bits/byte

@@ -41,6 +41,10 @@ Purpose: NetVoice lets faculty and school personnel directly contact OJT trainee
 - Publication is manual and owner-only (see `AGENTS.md` and `RELEASE.md`).
 - Out of scope for 1.4.0: TCP/UDP communication encryption (planned for 1.5.0), silent installation, Firebase or other push services, paid services, and any server, protocol or port change.
 
+## NetVoice 1.5.0: communication encryption (authorized 2026-12-15)
+
+Authenticated encryption of TCP control and UDP voice traffic on the offline LAN, tracked as ENC-01 … ENC-18 in `ENCRYPTION_TRACKER.md`. The proposed architecture (`SECURITY_ARCHITECTURE.md`) awaits owner approval: TLS on TCP 6000, AES-GCM-protected UDP 6001 datagrams keyed through TLS, server identity from a private NetVoice certificate authority compiled into the app. It is transport (hop-by-hop) encryption: the server can decrypt voice, and end-to-end encryption is not claimed. Usernames remain unverified. No internet is needed for communication. Deployment to the school server requires separate owner and school administrator authorization.
+
 ### Global versus per-session speaking restriction
 
 The submitted proposal describes a walkie-talkie in which only one person speaks at a time. The extension relaxes this to **one speaker per session**, so two separate sessions can each have a speaker simultaneously. To avoid misrepresenting the proposal, the server supports both behaviors and states which one is active in every `welcome` message:

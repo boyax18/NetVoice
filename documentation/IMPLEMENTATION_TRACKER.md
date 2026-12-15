@@ -106,6 +106,10 @@ Automatic application updates and distribution are tracked as UPD-01 … UPD-13 
 
 2026-12-15: the owner's first 1.4.0 production build was signed with APK Signature Scheme v2 only, because AGP 9.1.1 leaves v3 off unless it is enabled. Release signing now enables v2 and v3 explicitly, and builds without both are refused. This was verified with disposable keys. The owner's rerun then produced production-signed 1.4.0 (versionCode 11) and the two update-test builds, all independently re-verified; the stable artifacts are committed in `release/` and nothing is published. Details are in `UPDATER_TRACKER.md` (UPD-02, UPD-03) and `TEST_REPORT.md`.
 
+## NetVoice 1.5.0 (separate tracker)
+
+Communication encryption is tracked as ENC-01 … ENC-18 in `ENCRYPTION_TRACKER.md` with its own denominator of 18; the design proposal is `SECURITY_ARCHITECTURE.md`. Task 1 (1.4.0) was accepted by the owner on 2026-12-15 (`UPDATER_TRACKER.md`).
+
 ## Progress
 
 Current overall implementation progress: **30/32**. Current overall verification progress: **27/32**. The owner-confirmed physical retest verifies SES-01 and UI-03. See `TEST_REPORT.md` for the source of each result.
