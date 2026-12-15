@@ -1,8 +1,9 @@
 # Releasing NetVoice (owner procedure)
 
 Official releases are **prepared locally and published manually by the owner**. CI uses disposable signing
-keys for tests and reads the committed production assets for verification. `pages.yml` deploys the website
-when the owner starts it. `release-validation.yml` checks public assets after the owner publishes them.
+keys for tests and reads the committed production assets for verification. `ci.yml` contains the mandatory
+release checks. `emulator-diagnostic.yml` runs independently and reports its own pass or failure. `pages.yml`
+deploys the website when the owner starts it. `release-validation.yml` checks public assets after publication.
 
 | Item | Value |
 | --- | --- |
@@ -33,6 +34,9 @@ material is committed, in `release/trust/`.
 5. Android's own installer shows a confirmation; NetVoice cannot install silently.
 
 ## 1. Prepare the artifacts (owner, local)
+
+The production-signed 1.4.0 artifacts are already prepared. For this publication, verify them in section 3.
+The commands below apply when preparing artifacts from source.
 
 Open **PowerShell or Command Prompt** (not Git Bash: password input needs a real console) in
 `C:\Users\ronal\Documents\NetVoice`.
@@ -89,18 +93,26 @@ The public trust files and stable artifacts were committed on 2026-12-15:
 `release/version.json`, `release/version.json.sig`, `release/SHA256SUMS.txt`, `release/RELEASE_NOTES.md`,
 `release/release-report.txt`. `.gitattributes` keeps these byte-exact on Windows checkouts.
 
-## 2. Physical update test with an isolated prerelease (UPD-13)
+## 2. Approve the emulator evidence (owner)
 
-The owner deferred physical verification for 1.4.0. The checklist is retained in `UPDATER_TRACKER.md`.
-The CI emulator job uses a private loopback HTTPS feed shaped like GitHub's release endpoint. It checks signed
-update detection, downloads, tamper rejection, Android's installer confirmation and an in-place update with
-saved settings. It uses a fresh Android 17 emulator, disposable keys and debug builds. It leaves the real
-GitHub endpoint, startup and WorkManager timing, mobile data, LAN and voice behavior for separate verification.
+Before publishing 1.4.0, the owner must confirm approval to use the successful native Windows AOSP Android 17
+emulator run as the alternative emulator acceptance evidence. It covered signed update detection, TLS download,
+tamper rejection, Android's installer confirmation, and an in-place update from versionCode 9 to 10 with the
+saved username and server address retained. It used disposable keys, debug builds, and a loopback HTTPS feed.
+
+The hosted emulator run remains failed. Android reported a guest system crash before installer confirmation,
+after detection, download, and signature checks. [Hosted emulator job](https://github.com/boyax18/NetVoice/actions/runs/49497974032/job/152380824733)
+
+Future hosted results appear in **Android emulator diagnostic**. The release gate is a
+successful **CI** run and the owner's approval of the native result. Physical verification (UPD-13) remains
+deferred. The live GitHub delivery path is verified after publication in section 6.
+
+### Physical test procedure if UPD-13 resumes
 
 The test builds use the `test` channel, which reads only the `update-test` prerelease. Stable phones never see it,
 and GitHub never serves a prerelease at `/releases/latest`.
 
-1. Push the local commits (section 4, step 1) so that the commit with the trust files exists on GitHub.
+1. Push the local commit with the trust files to `main` as shown in section 3.
 2. On the test phone, uninstall NetVoice 1.3.0 (debug-signed, see "Upgrading from 1.3.0"), then install test-1:
    `adb install release\update-test\1.4.0-test.1\netvoice.apk`. Set a username, server IP and options to check
    that they survive the update.
@@ -122,47 +134,108 @@ and GitHub never serves a prerelease at `/releases/latest`.
 7. Move the test phone to stable by installing the stable `netvoice.apk` (versionCode 11 is above both test
    builds and uses the same key, so it installs in place).
 
-## 3. Enable and deploy the website (owner)
+## 3. Verify the release candidate and run mandatory CI (owner)
 
-1. GitHub → repository **Settings → Pages → Build and deployment → Source: GitHub Actions**.
-2. **Actions → Deploy download website → Run workflow** (branch `main`).
-3. Open https://boyax18.github.io/NetVoice/. The PNG and SVG QR files resolve to that address. Before a stable
-   release exists the page says that no stable release has been published yet; afterwards it shows the latest
-   stable version, its notes and the download button.
+Use the same PowerShell session for sections 3–6. Wait for a successful `ci.yml` run on the exact commit to
+be tagged. Both the Python and Android jobs must pass. They cover server regression, release-tool and website
+tests, committed production APK and metadata verification, Android JVM tests and debug build, the unsigned
+release guard, and the disposable-key APK Signature Scheme v2/v3 self-test.
+
+```powershell
+Set-Location 'C:\Users\ronal\Documents\NetVoice'
+$ReleaseRepo = 'boyax18/NetVoice'
+if ((git branch --show-current) -ne 'main' -or (git status --porcelain)) { throw 'Use a clean main checkout.' }
+$ReleaseCommit = (git rev-parse HEAD).Trim()
+git log --oneline origin/main..HEAD
+python release\tools\prepare_release.py verify release --channel stable --tag v1.4.0
+if ($LASTEXITCODE -ne 0) { throw 'Local verification failed.' }
+git push origin main
+if ($LASTEXITCODE -ne 0) { throw 'Push failed.' }
+```
+
+GitHub may take a moment to create the run. If a run query returns no ID, wait briefly and repeat the query.
+
+```powershell
+$CiRun = gh run list --repo $ReleaseRepo --workflow ci.yml --branch main --event push --commit $ReleaseCommit --limit 1 --json databaseId --jq '.[0].databaseId // empty'
+if ($LASTEXITCODE -ne 0 -or -not $CiRun) { throw 'Wait for the mandatory CI run and query again.' }
+gh run watch $CiRun --repo $ReleaseRepo --exit-status
+if ($LASTEXITCODE -ne 0) { throw 'Mandatory CI must pass before deployment and publication.' }
+```
+
+## 4. Enable and deploy the website (owner)
+
+If Pages is disabled, create the site with GitHub Actions as its build source. This is a one-time repository
+setting. The equivalent UI is **Settings → Pages → Build and deployment → Source → GitHub Actions**.
+[GitHub Pages API](https://docs.github.com/en/rest/pages/pages#create-a-github-pages-site)
+
+```powershell
+gh api --method POST "repos/$ReleaseRepo/pages" -f build_type=workflow
+if ($LASTEXITCODE -ne 0) { throw 'Pages setup failed. Check the repository Pages settings.' }
+```
+
+```powershell
+$PagesHead = gh api "repos/$ReleaseRepo/commits/main" --jq .sha
+if ($LASTEXITCODE -ne 0 -or $PagesHead -ne $ReleaseCommit) { throw 'Pages must deploy the commit that passed CI.' }
+gh workflow run pages.yml --repo $ReleaseRepo --ref main
+if ($LASTEXITCODE -ne 0) { throw 'Pages dispatch failed.' }
+```
+
+```powershell
+$PagesRun = gh run list --repo $ReleaseRepo --workflow pages.yml --branch main --event workflow_dispatch --commit $ReleaseCommit --limit 1 --json databaseId --jq '.[0].databaseId // empty'
+if ($LASTEXITCODE -ne 0 -or -not $PagesRun) { throw 'Wait for the Pages run and query again.' }
+gh run watch $PagesRun --repo $ReleaseRepo --exit-status
+if ($LASTEXITCODE -ne 0) { throw 'Pages deployment failed.' }
+```
+
+Open https://boyax18.github.io/NetVoice/. The PNG and SVG QR files point to that address. Before the stable
+release is published the site shows its no-release message. It shows the latest stable version, release notes,
+and download button after publication.
 
 The website reads only `api.github.com/repos/boyax18/NetVoice/releases/latest` and accepts only a `vX.Y.Z` tag
 with a `netvoice.apk` asset. Re-run the workflow only when the website itself changes; new releases appear
 automatically.
 
-## 4. Publish the stable release (owner)
+## 5. Publish the stable release (owner)
+
+Create the stable tag on the exact commit that passed mandatory CI. Use the five previously verified assets
+from `release/`.
 
 ```powershell
-git log --oneline origin/main..main          # review what will be pushed
-git push origin main
-```
-
-Wait for **CI** on the pushed commit, including **Android emulator updater and installer**. Run the local
-artifact check before creating or pushing the stable tag. Tag the same commit that passed CI.
-
-```powershell
-python release\tools\prepare_release.py verify release --channel stable --tag v1.4.0
-git tag -a v1.4.0 -m "NetVoice 1.4.0" main
+git tag -a v1.4.0 -m 'NetVoice 1.4.0' $ReleaseCommit
+if ($LASTEXITCODE -ne 0) { throw 'Stable tag creation failed.' }
 git push origin v1.4.0
-gh release create v1.4.0 --repo boyax18/NetVoice --verify-tag --draft --title "NetVoice 1.4.0" `
+if ($LASTEXITCODE -ne 0) { throw 'Stable tag push failed.' }
+gh release create v1.4.0 --repo $ReleaseRepo --verify-tag --draft --title 'NetVoice 1.4.0' `
   --notes-file release\RELEASE_NOTES.md `
   release\netvoice.apk release\version.json release\version.json.sig release\SHA256SUMS.txt release\RELEASE_NOTES.md
+if ($LASTEXITCODE -ne 0) { throw 'Draft creation failed.' }
+gh release view v1.4.0 --repo $ReleaseRepo --json tagName,isDraft,isPrerelease,assets,url
 ```
 
-Review the draft on GitHub (five assets, exact names), then publish it:
+Review the draft on GitHub. Confirm the five asset names, then publish it.
 
 ```powershell
-gh release edit v1.4.0 --repo boyax18/NetVoice --draft=false --latest
+gh release edit v1.4.0 --repo $ReleaseRepo --draft=false --latest
+if ($LASTEXITCODE -ne 0) { throw 'Stable release publication failed.' }
 ```
 
-After publishing the release and deploying Pages, run **Validate published release** with `tag=v1.4.0`,
-`channel=stable`, and **Also verify the public download site and its QR files** enabled. The job checks that
-GitHub's `latest` endpoint selects `v1.4.0`, downloads the five public assets through the permanent links,
-verifies the APK and signed metadata, and compares the website and QR bytes to the repository copies.
+## 6. Verify the published release and website (owner)
+
+After publishing the release and deploying Pages, run the read-only validator. It checks that GitHub's `latest`
+endpoint selects `v1.4.0`, downloads the five public assets through the permanent links, verifies the APK and
+signed metadata, and compares the website and QR bytes to the repository copies.
+
+```powershell
+gh workflow run release-validation.yml --repo $ReleaseRepo --ref v1.4.0 -f tag=v1.4.0 -f channel=stable -f check_pages=true
+if ($LASTEXITCODE -ne 0) { throw 'Published release validation dispatch failed.' }
+```
+
+```powershell
+$ValidationRun = gh run list --repo $ReleaseRepo --workflow release-validation.yml --event workflow_dispatch --commit $ReleaseCommit --limit 1 --json databaseId --jq '.[0].databaseId // empty'
+if ($LASTEXITCODE -ne 0 -or -not $ValidationRun) { throw 'Wait for the validation run and query again.' }
+gh run watch $ValidationRun --repo $ReleaseRepo --exit-status
+if ($LASTEXITCODE -ne 0) { throw 'Published release or Pages verification failed.' }
+```
 
 Open the Pages URL and confirm that the browser displays 1.4.0, its release notes and the APK link. Decode the
 deployed QR and confirm that it opens the same Pages URL. Record the live results in `TEST_REPORT.md`.
@@ -175,7 +248,7 @@ new metadata and a new signature.
 1. Increase `officialVersionCode` / `officialVersionName` in `android/app/build.gradle.kts`.
 2. Add `release/notes/<version>.md` and a plan `release/plans/<version>.json` (copy `1.4.0.json`; a plan may
    contain only the stable target).
-3. Run `check` and `build`, commit, then follow section 4 with the new tag.
+3. Run `check` and `build`, commit, then follow the release procedure with the new tag.
 
 ## Upgrading from 1.3.0
 

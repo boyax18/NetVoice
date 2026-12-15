@@ -1,0 +1,140 @@
+# Hosted emulator diagnostic. The workflow reports its own result independently of release CI.
+name: Android emulator diagnostic
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  NETVOICE_BUILD_TOOLS_VERSION: "37.0.0"
+
+concurrency:
+  group: emulator-diagnostic-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  emulator:
+    name: Android emulator updater and installer (diagnostic)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      NETVOICE_EMULATOR_IMAGE: system-images;android-37.0;default;x86_64
+      NETVOICE_AVD_NAME: NetVoice_CI
+      NETVOICE_EMULATOR_PORT: "5580"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install emulator SDK packages
+        shell: bash
+        run: |
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$sdkmanager" --sdk_root="$ANDROID_HOME" --licenses < <(yes) > /dev/null
+          "$sdkmanager" --sdk_root="$ANDROID_HOME" --install "platforms;android-37.0" "build-tools;36.0.0" "build-tools;$NETVOICE_BUILD_TOOLS_VERSION" emulator platform-tools "$NETVOICE_EMULATOR_IMAGE"
+
+          adb="$ANDROID_HOME/platform-tools/adb"
+          if [[ ! -x "$adb" ]]; then
+            echo "::error::Platform-tools did not provide an executable at $adb"
+            exit 1
+          fi
+          "$adb" version
+          printf '%s\n' "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          printf 'ANDROID_USER_HOME=%s\nANDROID_AVD_HOME=%s\n' "$RUNNER_TEMP/netvoice-android" "$RUNNER_TEMP/netvoice-android/avd" >> "$GITHUB_ENV"
+      - name: Check platform-tools and KVM, then create the AVD
+        shell: bash
+        run: |
+          if [[ "$(command -v adb)" != "$ANDROID_HOME/platform-tools/adb" ]]; then
+            echo "::error::adb is not on PATH from the configured Android SDK"
+            exit 1
+          fi
+          adb version
+          if [[ ! -c /dev/kvm ]]; then
+            echo "::error::The hosted runner has no /dev/kvm device"
+            exit 1
+          fi
+          sudo chown "$USER" /dev/kvm
+          emulator="$ANDROID_HOME/emulator/emulator"
+          "$emulator" -accel-check
+
+          mkdir -p "$ANDROID_AVD_HOME"
+          avd_dir="$ANDROID_AVD_HOME/$NETVOICE_AVD_NAME.avd"
+          avd_ini="$ANDROID_AVD_HOME/$NETVOICE_AVD_NAME.ini"
+          printf 'no\n' | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --name "$NETVOICE_AVD_NAME" --package "$NETVOICE_EMULATOR_IMAGE" --device pixel_6 --path "$avd_dir"
+          if [[ ! -s "$avd_ini" || ! -s "$avd_dir/config.ini" ]] || ! grep -Fx "path=$avd_dir" "$avd_ini"; then
+            echo "::error::AVD creation did not register $NETVOICE_AVD_NAME under $ANDROID_AVD_HOME"
+            exit 1
+          fi
+          image="$(sed -n 's/^image\.sysdir\.1=//p' "$avd_dir/config.ini")"
+          if [[ -z "$image" ]]; then
+            echo "::error::The AVD configuration does not name a system image"
+            exit 1
+          fi
+          if [[ "$image" != /* ]]; then
+            image="$ANDROID_HOME/$image"
+          fi
+          if [[ ! -s "$image/system.img" || ! -s "$image/vendor.img" ]]; then
+            echo "::error::System image files are missing from $image"
+            exit 1
+          fi
+          if ! "$emulator" -list-avds | grep -Fx "$NETVOICE_AVD_NAME"; then
+            echo "::error::The emulator cannot find $NETVOICE_AVD_NAME under $ANDROID_AVD_HOME"
+            exit 1
+          fi
+      - name: Exercise the updater with an isolated signed HTTPS feed
+        shell: bash
+        run: |
+          adb="$ANDROID_HOME/platform-tools/adb"
+          serial="emulator-$NETVOICE_EMULATOR_PORT"
+          log="$RUNNER_TEMP/emulator.log"
+          "$adb" start-server
+          "$ANDROID_HOME/emulator/emulator" -avd "$NETVOICE_AVD_NAME" -port "$NETVOICE_EMULATOR_PORT" -accel on -memory 3072 \
+            -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader > "$log" 2>&1 &
+          emulator_pid=$!
+          cleanup() {
+            if kill -0 "$emulator_pid" 2>/dev/null; then
+              timeout 10 "$adb" -s "$serial" emu kill >/dev/null 2>&1 || kill "$emulator_pid" 2>/dev/null || true
+            fi
+          }
+          trap cleanup EXIT
+
+          deadline=$((SECONDS + 300))
+          while true; do
+            if ! kill -0 "$emulator_pid" 2>/dev/null; then
+              status=0
+              wait "$emulator_pid" || status=$?
+              echo "::error::Emulator exited before boot (exit $status)"
+              tail -100 "$log"
+              exit 1
+            fi
+            boot_completed="$(timeout 5 "$adb" -s "$serial" shell getprop sys.boot_completed 2>/dev/null || true)"
+            if [[ "${boot_completed//$'\r'/}" == 1 ]]; then
+              break
+            fi
+            if (( SECONDS >= deadline )); then
+              echo "::error::Emulator was still running but did not boot within 300 seconds"
+              tail -100 "$log"
+              exit 1
+            fi
+            sleep 2
+          done
+
+          "$adb" -s "$serial" shell input keyevent KEYCODE_WAKEUP
+          "$adb" -s "$serial" shell wm dismiss-keyguard
+          if ! python release/tools/emulator_update.py --serial "$serial"; then
+            timeout 10 "$adb" -s "$serial" logcat -d -t 1500 ActivityManager:I lmkd:I AndroidRuntime:E PackageInstaller:I '*:S' || true
+            exit 1
+          fi

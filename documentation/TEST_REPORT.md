@@ -120,7 +120,25 @@ The job now checks the SDK's `adb` executable for installation and PATH visibili
 | Native Windows AOSP emulator with 3 GiB, `python release/tools/emulator_update.py --serial emulator-5582 --openssl "C:/Program Files/Git/usr/bin/openssl.exe"` | The full signed HTTPS fixture passed. Android required confirmation, upgraded versionCode 9 to 10, and kept the test username and server address |
 | `python release/tools/prepare_release.py verify release --channel stable --tag v1.4.0` (Build Tools 37.0.0) | The existing production APK, APK Signature Scheme v2/v3, single trusted signer, signed metadata and checksums verified |
 
-The corrected GitHub-hosted run requires the owner to push the new commit.
+### Release acceptance and hosted emulator diagnostic (2026-12-15)
+
+**[agent]** GitHub Actions run `49497974032` on `c28c737` passed the Python server, release-tool, QR and website job and the Android unit test, debug build and signing guard job. It also passed verification of the committed production APK and the disposable signing self-test. [GitHub Actions run](https://github.com/boyax18/NetVoice/actions/runs/49497974032)
+
+The hosted emulator job passed SDK setup, KVM, AVD creation, signed update detection, TLS download, and APK verification. It ended with `INSTRUMENTATION_ABORTED: System has crashed` before Android installer confirmation. Host logs establish the failure point. The crash cause remains unconfirmed and the hosted result remains failed. [Hosted emulator job](https://github.com/boyax18/NetVoice/actions/runs/49497974032/job/152380824733)
+
+The hosted emulator now has an independent `emulator-diagnostic.yml` result. The owner directed that further hosted emulator troubleshooting stop and that the passing native Windows AOSP run above be used as the alternative emulator acceptance evidence, subject to approval before publication. The Windows result covers detection, download, verification, installer confirmation, and settings retention using a signed loopback fixture. UPD-13 physical testing is deferred, and public delivery remains subject to post-publication verification.
+
+**[agent]** Re-ran the mandatory checks locally. The two mandatory jobs and the diagnostic test body match the definitions from run `49497974032`. The new workflow files passed `actionlint` and all PowerShell blocks in `RELEASE.md` parsed successfully. The hosted result on the publication commit awaits the owner's push.
+
+| Mandatory check | Command | Local result |
+|---|---|---|
+| Python server | `python -m unittest discover -s server/tests -q` | **91 passed** |
+| Security, release tooling, QR and website | `python -m unittest discover -s release/tools/tests -q` | **40 passed**, including rejection when either required APK signature scheme was missing |
+| Android JVM and debug build | `gradlew.bat --no-daemon --console=plain :app:testDebugUnitTest :app:assembleDebug` in an isolated copy | **101 passed**, zero failures, errors or skips. Debug APK built |
+| Gradle wrapper | `Get-FileHash android/gradle/wrapper/gradle-wrapper.jar -Algorithm SHA256` compared with the published Gradle 9.3.1 wrapper checksum | Matched `b3a875ddc1f044746e1b1a55f645584505f4a10438c1afea9f15e92a7c42ec13` |
+| Unsigned release guard | `gradlew.bat --no-daemon --console=plain :app:assembleRelease` in the isolated copy, outside the release tool | Refused the unsigned build at `verifyReleaseConfiguration` |
+| Disposable release signing | `python release/tools/prepare_release.py check --plan release/plans/1.4.0.json --skip-keystores --signing-selftest` with Build Tools 37.0.0 | Passed with APK Signature Scheme v2 and v3 and one disposable signer |
+| Production APK and signed metadata | `python release/tools/prepare_release.py verify release --channel stable --tag v1.4.0` with Build Tools 37.0.0 | **VERIFIED**. The existing APK and signed assets matched the committed files and required trust anchors |
 
 ## Background Listening and connection requests (2026-12-10)
 
