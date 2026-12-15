@@ -43,6 +43,14 @@ All relay state and socket I/O run on one asyncio event loop. Adapter reads run 
 | `audio/JitterBuffer.kt` | Ordering, loss concealment, stale-burst rejection, bounded latency |
 | `audio/AudioPlayer.kt`, `audio/PlaybackSession.kt` | Loudspeaker playback, session-aware UDP admission, and synchronized jitter and `AudioTrack` resets |
 | `protocol/Protocol.kt` | Constants, packet codec, framing, input validation |
+| `ui/UpdatePanel.kt` | Settings › Application Updates (1.4.0): versions, last check, notes, progress, verification and install states |
+| `update/UpdateManager.kt` | Update state machine on its own executor; one check or download at a time (`SingleFlight`); publishes `UpdateUiState` |
+| `update/UpdateConfig.kt`, `update/UpdateHttp.kt` | Fixed GitHub release URLs and limits; HTTPS-only transport that follows redirects manually and validates every hop (`UrlPolicy`) |
+| `update/UpdateChecker.kt`, `update/VersionMetadata.kt`, `update/Trust.kt` | Fetch `version.json`, find the release tag from the redirect, fetch `version.json.sig` from that tag, verify ECDSA P-256 against compiled keys, validate fields |
+| `update/ApkDownloader.kt` | Download to `noBackupFilesDir/updates` with size limit, progress, cancellation and `.part` cleanup; `ApkVerifier` checks SHA-256, package, version and signer |
+| `update/UpdateInstall.kt` | `InstallGate` (voice protection), `PackageInstaller` session requiring user action, result and package-replaced receivers, internet network choice |
+| `update/UpdateBackground.kt` | WorkManager periodic worker, unique scheduling, the separate `netvoice_updates` notification channel and its Update Now / Remind Me Later actions |
+| `update/UpdateStore.kt`, `update/UpdateFailure.kt` | Preferences (auto-check toggle, last check, notified/reminded versions, rate-limit back-off) and user-facing failure messages |
 
 Client threads:
 
@@ -64,6 +72,23 @@ Background Listening defaults to off. Enabling it while connected, or connecting
 The ongoing notification reflects connection, session, and mute state. Mute stops playback while the TCP connection, UDP registration, and heartbeats continue. Each incoming invitation gets a local notification identified by its service instance, connection generation, and invitation ID. The client checks those identifiers and the deadline before sending an answer. The server checks the invitation role, ID, and deadline again. Accepting while speech continues clears the answer notification and shows waiting status in the app.
 
 Only a focused and resumed Activity with a deliberate PTT press can start capture after a server grant. Losing focus releases the floor and stops capture. A session transition serializes UDP admission with clearing the jitter buffer and pausing and flushing `AudioTrack`. Reconnect discards the old connection's packets and audio before opening a new playback path.
+
+### Application updates (1.4.0)
+
+```
+ GitHub Releases (published manually by the owner)            Phone (any internet: Wi-Fi or mobile data)
+ /releases/latest/download/version.json ──302──► /releases/download/<tag>/version.json ──► asset host
+ /releases/download/<tag>/version.json.sig  ◄── same tag ──  UpdateChecker ── verify (P-256, compiled key)
+ /releases/download/<tag>/netvoice.apk      ◄── apk_url  ──  ApkDownloader ── SHA-256, package, signer
+                                                              PackageInstaller ── user confirms ── in-place update
+ GitHub Pages: boyax18.github.io/NetVoice ── reads api.github.com/…/releases/latest ── download button, QR target
+```
+
+The updater is independent of the LAN client. It never uses the NetVoice server, and it runs on its own executor and WorkManager thread. LAN sockets are bound per socket to the selected Wi-Fi `Network`; the process is never bound to a network. Update requests therefore use a validated internet network (`UpdateNetwork`): the default network or another with internet, for example mobile data while the Wi-Fi is a LAN without internet.
+
+Trust anchors are compiled in at build time from `release/trust/`. `UPDATE_METADATA_KEYS` holds P-256 public keys (key id = SHA-256 of the DER SubjectPublicKeyInfo), and `UPDATE_APK_CERTIFICATES` holds signing-certificate SHA-256 fingerprints. A build without them reports "automatic updates unavailable", and the release build refuses to run. The build-time `UPDATE_CHANNEL` is `stable` (`/releases/latest`) or `test` (only the `update-test` prerelease, for controlled verification).
+
+Triggers: app start and the connection screen (automatic, throttled to one check per 5 minutes), **Check for Updates**, and a unique periodic WorkManager job (15 minutes, network-connected constraint, exponential back-off from 15 minutes). A GitHub rate limit postpones automatic checks for 15 minutes to 6 hours. A version is announced once per notification; **Remind Me Later** hides it for 24 hours. Installation requires the Settings screen to be visible, PTT idle, and confirmation before it ends an active connection or call (`InstallGate`). After an update, the `MY_PACKAGE_REPLACED` receiver restores the schedule and confirms the installed version. Stored update files are deleted whenever the updater starts, and before each new download.
 
 ## Voice path and latency
 
@@ -94,4 +119,7 @@ See `protocol/README.md` §4. The server opens a direct session for an idle rece
 | Malformed, spoofed, stale, or flooding packets | Rejected and counted; never forwarded |
 | App goes to the background | Releases PTT. With Background Listening enabled, keeps the existing connection and session while the system permits network access. With it off, disconnects and reconnects on return |
 | Actual TCP connection is lost | The server closes pending invitations and private calls. The client reconnects and rejoins its original group or the lobby |
-| Android force-stops the app | Audio and notifications stop. The service requires another user-initiated start |
+| Android force-stops the app | Audio and notifications stop. The service requires another user-initiated start. Background update checks also stop until NetVoice is opened again |
+| No internet, timeout, GitHub error or rate limit during an update check | The check fails with an explanatory state; voice on the LAN is unaffected. Background work retries with back-off; rate limits postpone automatic checks |
+| Update metadata, signature or APK fails verification | Rejected and deleted; nothing is installed. The UI names the failed check |
+| Download interrupted | The `.part` file is deleted; Update Now starts again |

@@ -2,6 +2,30 @@
 
 Evidence labels: **[auto]** automated/simulated clients, **[1-phone]** one physical phone, **[N-phone]** several physical phones, **[owner]** owner-supplied.
 
+## NetVoice 1.4.0 application updates and distribution (2026-12-15)
+
+All results below are **[auto]** or agent checks on the development laptop (Windows 11, Python 3.13.7, Android Studio JBR 25.0.4.1, Gradle 9.3.1, AGP 9.1.1, build-tools 36.0.0). **No physical device was used**: `adb devices -l` listed none. No production-signed artifact exists yet, because building one needs the owner's keystore passwords. Task status is in `UPDATER_TRACKER.md`.
+
+| Check | Command (from the repository root unless noted) | Observed result |
+|---|---|---|
+| Repository and remote state (read-only) | `git rev-parse --show-toplevel`; `git status`; `gh auth status`; `gh repo view boyax18/NetVoice --json visibility,viewerPermission,latestRelease`; `gh api repos/boyax18/NetVoice/pages` | Root `C:/Users/ronal/Documents/NetVoice`, branch `main` at `2b09082`, 4 commits ahead of `origin/main` before this work. gh 2.106.1, account boyax18 (keyring), scopes include `repo` and `workflow`. Repository public, permission ADMIN, no releases, Pages not enabled (404). Nothing was pushed or published |
+| Baseline at `2b09082` | `python -m unittest discover -s server\tests`; Android JVM tests on a clean export of HEAD | 91 Python tests OK; 32 Android JVM tests, 0 failures |
+| Communication server regression | `python -m unittest discover -s server\tests` | **91 tests OK** (server unchanged) |
+| Android JVM tests | `android\gradlew.bat --console=plain :app:testDebugUnitTest :app:assembleDebug` (from `android\`) | **101 tests, 0 failures, 0 errors** (32 existing + 69 updater tests), final run 2026-12-15 06:05 UTC after the last code change; debug APK built |
+| Android lint | `.\gradlew.bat --console=plain :app:lintDebug` | First run: 3 errors (2 × `NewApi`: WorkManager's network read on API 26–27; 1 × `GestureBackNavigation` on the pre-existing API < 33 back handler). After the fix and a documented suppression: **0 errors**, 41 warnings (mostly hard-coded UI strings, an existing app-wide pattern) |
+| Release build guard | `.\gradlew.bat --console=plain :app:assembleRelease` without the release tool | **Refused** at `verifyReleaseConfiguration`: keystore password not set, metadata public keys missing. `:app:compileReleaseKotlin` alone succeeds |
+| Release tooling, QR and website | `python -m unittest discover -s release\tools\tests -v` | **33 tests OK**. Throwaway keytool keys (EC P-256 PKCS12, RSA JKS) are used for signing, verification, untrusted-key, P-384, wrong-password, tamper and trust-export tests. ISO/IEC 18004 reference values cover Reed–Solomon (HELLO WORLD 1-M), format and version bits. Also covered: committed QR files against the generator, website content and Content Security Policy, and secret scanning. The real `release/trust/` was unchanged afterwards |
+| Cross-language signature fixture | `ReleaseToolFixtureTest` (Android) and `GoldenFixtureTest` (Python) | `version.json`/`.sig` produced by the release tool with a throwaway key (deleted afterwards) verify in the app's own `UpdateChecker`; changing one byte gives `BAD_SIGNATURE` |
+| Release plan pre-flight | `python release\tools\prepare_release.py check --plan release\plans\1.4.0.json` (also `--skip-keystores`) | **CHECK PASSED**, no passwords requested; both keystores present (not opened); trusted APK certificate `c7f55711…903c`; metadata key "none yet" |
+| Password input safety | `prepare_release.py build … < NUL` and `keys < NUL` | Initially `build` waited for console input (Windows `NUL` claims to be a terminal); fixed. Both now **refuse** with exit 1 and never open a keystore. A hidden real console is recognised as interactive (`True`). Passwords are accepted only from the hidden prompt |
+| QR decode | zxing-cpp 3.2.2 in an isolated scratch virtual environment (not a project dependency) | PNG, website PNG and rasterized SVG decode to exactly `https://boyax18.github.io/NetVoice/`, EC level H, version 5. 45/45 variants decode across masks, levels and versions 3–10 |
+| Website rendering | Headless Microsoft Edge screenshots of `website/index.html` and `print.html` (360, 412, 1280 px; A4 width) | Renders correctly. The live GitHub API returned 404, so the page showed the no-release state with the download disabled. The printable sheet's address overflowed its box at A4 width and was fixed |
+| Workflows | Parsed with PyYAML; action tags resolved with `gh api repos/<action>/git/ref/tags/<tag>` | 3 workflows parse; every action pinned to a full commit SHA matching its release tag; `contents: read` default; `pages`/`id-token: write` only in the manual Pages deploy job. **Not executed** (nothing pushed) |
+| Secret scan | `releaselib.scan_for_secrets` over every file Git would commit (114 at the final scan) plus the debug APK, and a pattern scan for password assignments and tokens | No private key, keystore, password value or token. Hits are only the scanner's own marker strings, a dummy test PEM and Gradle reading variable names. No keystore-like entries in the APK |
+| 1.3.0 archive | `Get-FileHash release\archive\1.3.0\NetVoice-1.3.0.apk` | `ba72a1cd…9cff`, unchanged after the move |
+
+Not yet performed: production signing and artifact generation (owner passwords), GitHub Actions runs, website and release publication, and every physical check in `UPDATER_TRACKER.md` (UPD-13).
+
 ## Background Listening and connection requests (2026-12-10)
 
 **Phase 1 [auto, simulated clients]**. `python -B -m unittest discover -s server/tests` from the repository root with the installed CPython passed **91 tests**. The suite covered immediate and consent-based starts, pending conversation continuity, waiting for active speech, deadline and cancellation cleanup, conflicting and reciprocal requests, both floor modes, repeated restoration, and old-session UDP isolation. The real-socket scenario held a private burst open across acceptance and verified that the new participant received audio only from the new session. Physical results for this extension are pending.

@@ -1,0 +1,67 @@
+# NetVoice 1.4.0 updater tracker (UPD-01 … UPD-13)
+
+This tracker is separate from the original 32-task `IMPLEMENTATION_TRACKER.md`, whose denominator and history are unchanged. The fixed denominator here is **13**. Implementation, automated verification and physical verification are reported separately; source files existing is not counted as proof.
+
+Evidence labels: **[auto]** automated tests (JVM, Python, simulated or throwaway keys), **[1-phone]** one physical phone, **[N-phone]** several physical phones, **[owner]** owner-supplied, **[agent]** checked by the agent on this laptop.
+
+Last updated 2026-12-15. Application 1.4.0 (versionCode 11), not yet built with the production key.
+
+| ID | Task | Implementation | Automated verification | Physical verification |
+|---|---|---|---|---|
+| UPD-01 | Repository inspection and recovery | **Complete.** 13 recovered files preserved (hashed backup) and reviewed; Git state verified; recovered defects fixed (see below) | **Verified [auto]:** baseline revalidated at `2b09082`: 91 Python, 32 Android JVM tests | n/a |
+| UPD-02 | Production signing integration | **In progress.** Gradle signs release builds only from the owner's keystore via the release tool, and refuses without it (no debug fallback). The APK certificate fingerprint and public certificate are in `release/trust/`. `*.p12`/`*.jks`/key files are ignored. **Pending:** the metadata public key, which needs the owner's keystore password (exported on the first `keys`/`build` run) | **Partially verified [auto]:** an unsigned `assembleRelease` is refused (`Release build refused`). The certificate file hashes to the trusted fingerprint. The trust export and enforcement are tested with throwaway keys | Pending: install of a production-signed build (Manual Task 4) |
+| UPD-03 | GitHub release artifacts | **In progress.** `prepare_release.py` produces `netvoice.apk`, `version.json`, `version.json.sig`, `SHA256SUMS.txt`, `RELEASE_NOTES.md` for the 1.4.0 plan (test 9 and 10, stable 11). **Pending:** the owner-run production build | **Partially verified [auto]:** metadata rules, signature format, checksums, tamper and untrusted-key rejection with throwaway keys. A tool-produced golden fixture verifies in the app's own verifier. Production artifacts do not exist yet | n/a until published |
+| UPD-04 | Automatic update checking | **Complete.** App start, the connection screen (before connecting), Check for Updates, and periodic background checks. Numeric versionCode; independent of the NetVoice server; validated internet network per request | **Verified [auto]:** `UpdateCheckerTest`, `UpdateHttpTest`, `VersionMetadataTest`, `UrlPolicyTest`, `UpdateConcurrencyTest` (offline, timeouts, 403/429 rate limits, 5xx, missing assets, bad metadata, duplicate requests, channel isolation) | Pending |
+| UPD-05 | Background update notifications | **Complete.** WorkManager 2.12.0 unique periodic work (15 min, network constraint, exponential back-off), separate `netvoice_updates` channel, Update Now / Remind Me Later, Android 13+ permission prompt once, user toggle | **Verified [auto]:** `UpdateSchedulerTest`, `UpdateNotificationPolicyTest`, `BackgroundListeningCompatibilityTest`. WorkManager scheduling on a real device is not automatable here | Pending |
+| UPD-06 | Secure APK downloading and verification | **Complete.** HTTPS with normal TLS validation, approved GitHub hops only, progress, cancellation, size limits, private storage, `.part` cleanup; signature, key, SHA-256, package, signer (and lineage), versionCode and minSdk checks | **Verified [auto]:** `ApkDownloaderTest`, `ApkVerifierTest`, `TrustAndSignatureTest`, `ReleaseToolFixtureTest` | Pending |
+| UPD-07 | In-app update installation | **Complete.** PackageInstaller session with user action required, install-permission flow, result receiver, duplicate-attempt guard, installed-version reconciliation, cleanup; voice-session gate and confirmation | **Verified [auto] within JVM limits:** `ActiveVoiceSessionProtectionTest`, `UpdateStateTest` (outcomes incl. denial and abort). PackageInstaller itself needs a device | Pending |
+| UPD-08 | Update UI/UX | **Complete.** Settings › Application Updates panel, connection-screen entry, lobby banner, dialogs and failure/permission/offline states | **Verified [auto] for state mapping:** `UpdateStateTest` (every phase has a summary). Compiles; lint 0 errors. Not visually reviewed on a phone | Pending |
+| UPD-09 | Local release preparation and GitHub validation | **Complete.** `prepare_release.py` (`check`, `keys`, `build`, `verify`), plan and notes; workflows `ci.yml`, `pages.yml` (manual), `release-validation.yml` (read-only), SHA-pinned, least privilege; owner steps in `RELEASE.md` | **Partially verified [auto]:** 33 release-tool tests; `check` passes; password commands refuse without a console. The workflows parse and pins were resolved through the GitHub API, but they have not run (nothing is pushed) | n/a |
+| UPD-10 | GitHub Pages download website | **Complete.** `website/` (purpose, developer, latest stable only, no-release state, download, features, requirements, install, notes, security, repository link, printable sheet) | **Verified [auto]+[agent]:** content/CSP/reference tests; rendered in headless Edge at 360, 412 and 1280 px and A4. The live GitHub API returned 404 and the page showed the no-release state. Not deployed | Pending: owner publishes, then live check |
+| UPD-11 | Permanent QR code | **Complete.** `release/qr/netvoice-qr.{png,svg,txt}`, website copies, printable sheet | **Verified [auto]:** decoded by zxing-cpp 3.2.2 to exactly `https://boyax18.github.io/NetVoice/` (PNG and SVG); encoder matches ISO/IEC 18004 reference values | Pending: scan a printed copy after publication |
+| UPD-12 | Security and regression testing | **Complete** (tests written) | **Verified [auto]:** 91 Python server, 33 release-tool/QR/website, 101 Android JVM tests pass; lint 0 errors; secret scan of all files to be committed and of the APK found no keys or passwords | LAN-without-internet check pending (UPD-13) |
+| UPD-13 | Physical Android verification | **Not started.** Needs the production build, a phone and the owner's `update-test` prerelease | n/a | **Not started** |
+
+## Progress
+
+| Measure | Result |
+|---|---|
+| Implementation | **10/13** complete (UPD-02 and UPD-03 wait for the owner's password run; UPD-13 not started) |
+| Automated verification | **8/13** verified (UPD-01, 04, 05, 06, 07, 08, 11, 12; UPD-07 and UPD-08 within JVM limits), **4/13** partially (UPD-02, 03, 09, 10), UPD-13 not applicable |
+| Physical verification | **0/13** |
+| Manual preparation (owner) | **3/5**: 1 GitHub CLI authentication, 2 signing keys, 3 backups done; 4 install of the production-signed APK and 5 physical update verification pending |
+| Release readiness | **Not ready**: production artifacts not built, no physical verification, website and release not published |
+
+UPD-10 counts as partially verified because its live check depends on publication.
+
+## Recovered-implementation defects fixed during UPD-01/UPD-12
+
+- `consumeAutoInstall` cleared the "install after download" flag while the download was still running, so Update Now never continued into installation.
+- Returning to Settings after a failed or denied install did not re-offer the verified file; duplicate install requests during download or verification were not ignored.
+- A disconnected user was navigated out of Settings by connection-state rendering.
+- Stable metadata accepted prerelease version names; the P-256 key check accepted other 256-bit curves' encodings.
+- GitHub rate limits had no back-off for automatic checks.
+- PackageInstaller sessions did not explicitly require user action on API 31+.
+- Background notifications ignored a disabled update channel.
+- Phones with the debug-signed 1.3.0 would download an update Android must reject; they now get "Reinstall from the website" before downloading.
+- The background worker read WorkManager's satisfying network on API 26–27, where it is only defined from API 28 (lint `NewApi`).
+
+## UPD-13 physical checklist
+
+Record device model, Android version, network (Wi-Fi with internet, LAN-only Wi-Fi, mobile data) and the time of each step. Label results [1-phone] or [N-phone].
+
+| # | Check | Result |
+|---|---|---|
+| 1 | Uninstall 1.3.0; install 1.4.0-test.1 (production-signed) | Pending |
+| 2 | Settings › Application Updates shows installed 1.4.0-test.1, test-channel note | Pending |
+| 3 | Manual check without any NetVoice server connection finds 1.4.0-test.2 | Pending |
+| 4 | Check over Wi-Fi with internet, and over mobile data with LAN-only Wi-Fi | Pending |
+| 5 | Background notification appears (record the delay), Remind Me Later hides it, Update Now opens the flow | Pending |
+| 6 | Download with progress; cancel and retry; signature and checksum verification shown | Pending |
+| 7 | Install permission prompt; Android confirmation; deny once, then allow | Pending |
+| 8 | Install blocked while holding PTT; confirmation while connected or in a private call | Pending |
+| 9 | In-place install; installed version 1.4.0-test.2; username, server IP and options preserved | Pending |
+| 10 | Group and private voice, invitations, Background Listening after the update | Pending (needs 2+ phones) |
+| 11 | LAN voice with internet unavailable and mobile data off | Pending |
+| 12 | Stable 1.4.0 installs in place over the test build | Pending |
+| 13 | After owner publication: website, QR destination, `releases/latest/download/netvoice.apk`, real stable update path | Pending |

@@ -2,6 +2,16 @@
 
 NetVoice turns your Android phone into a walkie-talkie that works over an approved local Wi-Fi network, **without internet or mobile data**.
 
+## Install NetVoice
+
+1. On the phone, open **https://boyax18.github.io/NetVoice/** or scan the NetVoice QR code with the camera.
+2. Tap **Download netvoice.apk** and open the downloaded file.
+3. If Android asks, allow your browser to **install unknown apps**, then tap **Install**.
+
+Requirements: Android 8.0 or newer. Downloading needs internet once; talking does not.
+
+**If you have NetVoice 1.3.0 or older:** Android cannot update it to 1.4.0 directly. Write down your username and the server IP address, **uninstall NetVoice**, then install it from the website. You only need to do this once; later versions update in place and keep your settings.
+
 ## Before you start
 
 - Connect to the Wi-Fi that can reach the NetVoice laptop. A permitted route can also reach a server on another local network.
@@ -58,6 +68,20 @@ Turn on **Background Listening** on the Connect or Channels screen. On Android 1
 - **◀ Channels** shows the lists. The current channel card means you are still in that channel. Tap **Leave channel** to become idle.
 - **Disconnect** signs you out.
 
+## 6. Keep NetVoice up to date
+
+Open **Settings and application updates** on the Connect screen, or tap **⚙** on the Channels screen, to see **Application Updates**:
+
+- **Installed version**, **Latest available** and **Last successful check**.
+- **Check for Updates** checks the official NetVoice release page now. It needs Wi-Fi with internet or mobile data; it does not need the NetVoice server.
+- **Automatic update notifications** (on by default) checks about every 15 minutes while the phone has internet. Android may delay these checks to save battery, so a notice can arrive later. On Android 13 and later, tap **Allow notifications** if asked.
+- When a new version is available, read its notes and tap **Update Now**. NetVoice downloads it (you can keep using the app or tap **Cancel download**) and checks it before installing.
+- The first time, Android asks you to **allow installs from NetVoice**. Then Android shows its own install screen; tap **Install** (or **Update**).
+- NetVoice never installs while you are talking. If you are connected or in a private call, it asks first, because installing briefly disconnects you. You can also finish your conversation and update later.
+- **Remind Me Later** (in the app or on the **NetVoice Update Available** notification) hides that version for one day.
+
+Your username, server address and options are kept during an update. If a check or download fails, the screen explains why (for example no internet, or a file that failed verification and was deleted). NetVoice installs only updates signed by the NetVoice developer; anything else is rejected.
+
 ## Messages you may see
 
 | Message | Meaning |
@@ -74,7 +98,14 @@ Turn on **Background Listening** on the Connect or Channels screen. On Android 1
 | A private call is waiting for the channel to clear | Finish the current transmission. The accepted call switches when the affected floors are free |
 | Answer or cancel the current private call invitation first | Only one invitation at a time |
 | Private call ended · back in General | The call ended and you returned to your previous group |
+| NetVoice is up to date | You have the latest stable version |
+| Internet unavailable / No internet connection | Update checks need Wi-Fi with internet or mobile data. Talking on the local Wi-Fi still works |
+| Reinstall from the website to get updates | This copy was signed with a different key (for example 1.3.0). Uninstall it and install from the website once |
+| Update verification failed | The download did not match the official release and was deleted. Try again later |
+| Installation permission required | Allow NetVoice to install apps, then tap **Install update** |
 
 ## Privacy notice
 
 NetVoice voice is **not encrypted**. Anyone with access to the same network and the right tools could capture it. Do not use it for confidential information. NetVoice does not record or store voice messages.
+
+Update checks contact only GitHub (the official NetVoice release page) over HTTPS. They send no username, server address or voice data; GitHub sees the phone's internet address like any website visit.

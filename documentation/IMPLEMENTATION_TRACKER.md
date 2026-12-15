@@ -100,6 +100,10 @@ These requirements have their own implementation and verification status. The or
 | Local request and service notifications, playback isolation on switch or reconnect, and clean stop | Complete in Android 1.3.0 | Verified [auto] for action validation and a simulated playback queue. Physical notification and audio checks pending. |
 | Regression, Linux container, offline LAN, screen-off reception, performance, and release compatibility | Automated checks and signed APK completed. Physical test execution is pending. | [auto] 91 Python tests each on Windows, Ubuntu WSL2, and isolated Docker. TCP 6000 and UDP 6001 passed on WSL2 and Docker loopback. 32 Android JVM tests, release build, signing, and metadata checks passed. Docker host port publishing and physical checks are pending. |
 
+## NetVoice 1.4.0 (separate tracker)
+
+Automatic application updates and distribution are tracked as UPD-01 … UPD-13 in `UPDATER_TRACKER.md` with their own denominator of 13. They do not change the 32 IDs or the counts below. The 1.3.0 APK referenced by FIN-01 moved to `release/archive/1.3.0/NetVoice-1.3.0.apk` (bytes unchanged); the 1.4.0 release file is `release/netvoice.apk`.
+
 ## Progress
 
 Current overall implementation progress: **30/32**. Current overall verification progress: **27/32**. The owner-confirmed physical retest verifies SES-01 and UI-03. See `TEST_REPORT.md` for the source of each result.

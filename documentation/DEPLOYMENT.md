@@ -57,25 +57,29 @@ Run `python3 server/main.py` from the NetVoice directory inside the container wi
 
 ## 3. Install the app
 
-The APK is `release/NetVoice.apk` (versionCode 8, versionName 1.3.0). Use it with server 1.3.0 for the full call-switching behavior. Confirm the installed version in each phone's NetVoice App info. Version 1.0.0 (versionCode 3 or lower) uses TCP 5000, and apps before 1.2.0 lack invitation controls. Check the APK against `release/SHA256SUMS.txt` before copying it:
+From 1.4.0 the official APK is **`netvoice.apk`**, signed with the NetVoice production key (certificate SHA-256 `c7f55711e3a1f34d2bf98b12bae987bb668279f414e00b214614b07711cb903c`). It works with server 1.3.0; the server and protocol did not change.
+
+- **Phones with internet:** open https://boyax18.github.io/NetVoice/ (or scan the printed QR code, `website/print.html`) and tap **Download netvoice.apk**. Allow the browser to install unknown apps when Android asks. The page and QR code work once the owner has published them (`RELEASE.md`).
+- **Phones without internet, or with USB/wireless debugging:** use the committed copy, after checking it against `release/SHA256SUMS.txt`:
 
 ```powershell
-Get-FileHash release\NetVoice.apk -Algorithm SHA256
+Get-FileHash release\netvoice.apk -Algorithm SHA256
+adb -s <serial> install -r release\netvoice.apk
 ```
 
-Copy `NetVoice.apk` to the phone and open it (allow installation from this source), or with USB/wireless debugging:
+`-r` updates an existing production-signed installation in place and keeps its data. After installation, NetVoice updates itself: it checks GitHub when internet is available and asks before installing a new version (Settings › Application Updates).
 
-```powershell
-adb -s <serial> install -r release\NetVoice.apk
-```
+**Phones running 1.3.0 or earlier.** Those builds were signed with the development laptop's Android debug certificate (`60afc201…d167`; archived in `release/archive/1.3.0/`). Android refuses to replace them with a production-signed APK ("App not installed" or a signature conflict). Uninstall NetVoice once, then install 1.4.0. The uninstall deletes the saved username, server address and options, so note them first. This is needed only once (`DECISIONS.md`, D-UPD-02).
 
-`-r` updates an existing installation in place and keeps its data. The APK is signed with the development laptop's Android debug certificate (SHA-256 `60afc201…d167`), so it updates builds from that laptop. It cannot update a copy signed with a different key; Android then reports a signature conflict, and the other copy would have to be uninstalled first, which deletes its data. For public distribution, sign with a private release key instead (see `DECISIONS.md`).
+Confirm the installed version in NetVoice under Settings › Application Updates, or in Android's App info. Version 1.0.0 (versionCode 3 or lower) used TCP 5000, and apps before 1.2.0 lack invitation controls.
+
+Updates need internet (Wi-Fi with internet or mobile data); the LAN used for voice may stay offline. No firewall or router change is needed for updates: phones make ordinary outgoing HTTPS requests to GitHub.
 
 On first connection the app asks for **Microphone** (required to talk) and, on Android 17, **local network access** (required to reach the laptop). Enable **Background Listening** in the connect or channels screen for hands-free reception. On Android 13 or later, allow **Notifications** to use the status and invitation actions outside the app.
 
 ### Rollback
 
-The server keeps its working state in memory. To roll back on an authorized host, restore the previously deployed server files or container image, then restart and verify the reported version and both ports. Git commit `e3848f2` contains server 1.2.3 and APK 1.2.2. For an in-place Android rollback, rebuild the prior Android source with the same signing key and a versionCode higher than the currently installed build.
+The server keeps its working state in memory. To roll back on an authorized host, restore the previously deployed server files or container image, then restart and verify the reported version and both ports. Git commit `e3848f2` contains server 1.2.3 and APK 1.2.2. Android cannot downgrade in place: correct a faulty app release by publishing a newer version with a higher versionCode, signed with the same production key. Release rollback and key recovery are described in `RELEASE.md`.
 
 ## 4. Troubleshooting
 
@@ -89,6 +93,8 @@ The server keeps its working state in memory. To roll back on an authorized host
 | No background notification controls | Check NetVoice notification permission and channels in Android Settings, then open NetVoice to manage the session or invitation |
 | "Username already in use" | Choose another name, or wait 15 s after a phone dropped off |
 | Audio choppy | Move closer to the router; reduce other heavy Wi-Fi traffic |
+| "App not installed" when installing 1.4.0 | The phone still has the debug-signed 1.3.0 or earlier; uninstall it once, then install `netvoice.apk` |
+| Update check: "No internet connection" or "secure connection" error | The phone needs Wi-Fi with internet or mobile data; sign in to any captive portal. Voice on the LAN is not affected |
 
 ## Diagnostics
 

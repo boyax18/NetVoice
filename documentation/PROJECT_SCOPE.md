@@ -30,6 +30,17 @@ Target users: school staff and OJT trainees.
 - Private-call invitations for online users in a group or private session, with server-authoritative, bounded switching after active speech finishes.
 - Opt-in, LAN-only Android background voice reception and local notification controls. Background Listening defaults to off. Push-to-talk capture requires visible, deliberate user interaction.
 
+## NetVoice 1.4.0: application updates and distribution (approved 2026-12-15)
+
+Purpose: NetVoice lets faculty and school personnel directly contact OJT trainees when classrooms need televisions, computers, equipment setup, troubleshooting or other technical help, reducing unnecessary visits to the computer laboratory. Version 1.4.0 makes the app easy to install and keep current. Tasks UPD-01 … UPD-13 are tracked in `UPDATER_TRACKER.md`, separately from the 32 original IDs.
+
+- Existing users are notified about, and can install, a new stable version after the owner manually publishes it as a GitHub Release. Checks run at app start, on the connection screen (before connecting to a server), on demand, and periodically in the background (WorkManager, about every 15 minutes, internet required). The comparison uses the numeric versionCode.
+- Updates are verified before installation: ECDSA P-256 signed metadata, trusted signing key, SHA-256, package name, APK signing certificate, newer versionCode and Android compatibility. Android's installer always asks the user to confirm. Installation never interrupts a transmission and warns before ending an active connection or call.
+- New users install from a permanent website (`https://boyax18.github.io/NetVoice/`, GitHub Pages) or a printed QR code pointing to it. The official file name is `netvoice.apk`.
+- Update traffic uses the internet over Wi-Fi or mobile data and is independent of the NetVoice server and of the Wi-Fi-bound LAN voice sockets. Voice communication still needs no internet.
+- Publication is manual and owner-only (see `AGENTS.md` and `RELEASE.md`).
+- Out of scope for 1.4.0: TCP/UDP communication encryption (planned for 1.5.0), silent installation, Firebase or other push services, paid services, and any server, protocol or port change.
+
 ### Global versus per-session speaking restriction
 
 The submitted proposal describes a walkie-talkie in which only one person speaks at a time. The extension relaxes this to **one speaker per session**, so two separate sessions can each have a speaker simultaneously. To avoid misrepresenting the proposal, the server supports both behaviors and states which one is active in every `welcome` message:
@@ -43,7 +54,8 @@ When all users are in one group session, both modes behave identically.
 
 ## Approved technologies
 
-- Native Kotlin Android application using platform APIs only (no AndroidX/Compose/third-party runtime libraries).
+- Native Kotlin Android application using platform APIs only (no Compose or third-party UI libraries). The single approved runtime library is **AndroidX WorkManager 2.12.0** (owner-approved for 1.4.0 background update checks; it brings its own internal scheduling database and its AndroidX dependencies). NetVoice itself stores no new database.
+- GitHub Releases (APK and signed update metadata) and GitHub Pages (static download website) for distribution, published manually by the owner. Release preparation uses the Python standard library and a JDK single-file Java tool.
 - Python standard-library server.
 - IPv4 sockets: TCP port 6000 (control, length-prefixed JSON) and UDP port 6001 (voice, versioned binary packets); 5000/5001 until 2026-12-09 (see `DECISIONS.md`).
 - Android `AudioRecord` and `AudioTrack`; PCM signed 16-bit little-endian, mono, 16 kHz, 20 ms frames.
@@ -52,9 +64,9 @@ When all users are in one group session, both modes behave identically.
 
 ## Exclusions
 
-Outside scope: network monitoring dashboard, RSSI interface, frequency/channel interface, latency/packet-loss dashboard, administrator dashboard or accounts, database, cloud services, voice message storage, text messaging, internet-based communication, background microphone capture, and unnecessary animations or frameworks. Internal diagnostic counters and Wireshark analysis are permitted. Automatic server discovery is optional and deferred.
+Outside scope: network monitoring dashboard, RSSI interface, frequency/channel interface, latency/packet-loss dashboard, administrator dashboard or accounts, database, cloud services (GitHub Releases and Pages are used only to distribute the app), voice message storage, text messaging, internet-based communication (the internet is used only to check for and download app updates), background microphone capture, and unnecessary animations or frameworks. Internal diagnostic counters and Wireshark analysis are permitted. Automatic server discovery is optional and deferred.
 
-NetVoice does **not** provide authentication, confidentiality, or encryption. The UDP token and resume token only bind packets and reconnections to a TCP session on a trusted LAN; they are not security controls.
+NetVoice does **not** provide authentication, confidentiality, or encryption for voice or control traffic. The UDP token and resume token only bind packets and reconnections to a TCP session on a trusted LAN; they are not security controls. (Application updates are the exception: they use HTTPS and signed metadata. Communication encryption is planned for 1.5.0.)
 
 ## Frequency bands
 

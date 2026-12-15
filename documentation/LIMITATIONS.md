@@ -17,7 +17,22 @@
 - **Microphone source varies by phone.** NetVoice records from `MIC` (no echo cancellation or noise suppression), because on the Galaxy A17 `VOICE_COMMUNICATION` was about 40 dB quieter. Levels on other phones are untested. Hold the phone 10–30 cm from the mouth.
 - **Wi-Fi stalls.** On a busy 2.4 GHz network the phone's Wi-Fi can pause for seconds (one ~3.2 s downlink stall observed in 10 minutes). To keep latency bounded, the jitter buffer drops audio that arrives too late or piles up after a stall, so words spoken during a stall can be lost.
 
+## Application updates (1.4.0)
+
+- **Not instantaneous.** Background checks are requested every 15 minutes, the shortest period WorkManager allows. Android defers them in Doze, in app-standby buckets, under battery saver and on devices with aggressive vendor battery management, so a notification can arrive hours after publication. Opening NetVoice, the connection screen, or tapping **Check for Updates** checks immediately (automatic checks are throttled to one per 5 minutes).
+- **Force-stop.** Force-stopping NetVoice cancels its scheduled checks until the app is opened again. A powered-off phone does not check.
+- **Internet required.** Update checks need Wi-Fi with internet or mobile data. A LAN-only Wi-Fi network cannot reach GitHub; captive portals that need a sign-in cause a secure-connection failure. Voice on the LAN is unaffected either way.
+- **GitHub rate limits.** Anonymous GitHub requests are limited per public IP address, which a school's NAT may share among many phones. A rate limit postpones automatic checks for 15 minutes to 6 hours. The website's version display uses the GitHub API and falls back to the permanent download link if the API is unavailable.
+- **User confirmation.** Android always asks the user to confirm the installation, and "Install unknown apps" must be allowed for NetVoice once. Updates never install silently or during a transmission.
+- **Notifications.** On Android 13 and later, update notifications need the notification permission; users can turn them off in the app or in Android settings, and checks inside the app still work.
+- **1.3.0 and earlier.** These were debug-signed, have no updater, and must be uninstalled once and reinstalled from the website (their saved username, server address and options are lost). See `DECISIONS.md` (D-UPD-02).
+- **No downgrade.** The updater accepts only higher versionCodes, and Android cannot downgrade in place. A faulty release is corrected by publishing a newer version (`RELEASE.md`).
+- **Single trust root.** Losing the APK signing key would prevent in-place updates for all installations; losing the metadata key stops automatic updates until users install a new version manually. Backups and recovery are described in `RELEASE.md`.
+- **Communication is still unencrypted.** Update downloads are protected by HTTPS and signatures, but voice and control traffic are not (planned for 1.5.0).
+
 ## Verification gaps (update as tests are performed)
+
+- **1.4.0 updater:** automated tests only. No production-signed build has been installed on a phone, no update has been performed through GitHub, and the website and QR code are not yet published. See `UPDATER_TRACKER.md`.
 
 See `IMPLEMENTATION_TRACKER.md` and `TEST_REPORT.md` for current status.
 
