@@ -19,12 +19,23 @@ __pycache__/
 .DS_Store
 Thumbs.db
 
-# Local secrets
+# Local secrets: keystores, private keys and signing configuration never enter the repository.
+# (release/trust/ holds only public certificates, fingerprints and public keys.)
 .env
 .env.*
 !.env.example
 *.keystore
 *.jks
+*.p12
+*.pfx
+*.pk8
+*.key
+*.priv
+keystore.properties
+signing.properties
+
+# Production-signed update-test builds are uploaded by the owner to the update-test prerelease; not committed.
+release/update-test/
 
 # Test recordings of received voice (NetVoice does not store voice messages)
 *.wav

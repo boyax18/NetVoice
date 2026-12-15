@@ -1,0 +1,7 @@
+# SHA-256 fingerprints (lowercase hex) of the certificates allowed to sign official NetVoice APKs.
+# Public information only. Compiled into the app as BuildConfig.UPDATE_APK_CERTIFICATES.
+#
+# netvoice (RSA 3072, CN=Ronald Arias, valid 2026-12-15 to 2056-12-07), keystore netvoice-release.jks.
+# Certificate: netvoice-release-certificate.pem. The release tool re-checks this value against the
+# password-verified keystore and against apksigner's report for every signed APK.
+c7f55711e3a1f34d2bf98b12bae987bb668279f414e00b214614b07711cb903c

@@ -153,10 +153,11 @@ class NetVoiceService : Service() {
     }
 
     companion object {
-        private const val STATUS_CHANNEL = "netvoice_listening"
-        private const val INVITATION_CHANNEL = "netvoice_invitations"
-        private const val STATUS_ID = 1
-        private const val INVITATION_ID = 2
+        // Internal so tests can check that application-update notifications never share these channels or ids.
+        internal const val STATUS_CHANNEL = "netvoice_listening"
+        internal const val INVITATION_CHANNEL = "netvoice_invitations"
+        internal const val STATUS_ID = 1
+        internal const val INVITATION_ID = 2
         private const val TOKEN = "service_token"
         private const val GENERATION = "connection_generation"
         private const val INVITE_ID = "invite_id"

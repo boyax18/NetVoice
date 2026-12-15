@@ -1,0 +1,14 @@
+{
+  "apk_sha256": "abababababababababababababababababababababababababababababababab",
+  "apk_size": 4200000,
+  "apk_url": "https://github.com/boyax18/NetVoice/releases/download/v1.4.1/netvoice.apk",
+  "channel": "stable",
+  "min_sdk": 26,
+  "package_name": "com.netvoice.app",
+  "published_at": "2026-12-15T08:00:00Z",
+  "release_notes": "Golden fixture: signed by release/tools with a throwaway key — not a real release.",
+  "schema_version": 1,
+  "signing_cert_sha256": "c7f55711e3a1f34d2bf98b12bae987bb668279f414e00b214614b07711cb903c",
+  "version_code": 12,
+  "version_name": "1.4.1"
+}

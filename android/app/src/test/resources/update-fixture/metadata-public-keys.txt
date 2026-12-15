@@ -1,0 +1,2 @@
+# Throwaway fixture key (its private key was discarded). Test use only, never trusted by the app.
+e560d00f9bd007b5cf9cc1f16170ebc6f283e680b2e364dde3895e2396e97d27 MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEvyIVzq4qCIx7aMwn1GB0s/cJHJnPWXvUgPySUppoyRG1rZhCPVZ1Ll7Ok+N/g3w3RSCczR/Brk0Y6w0ws/I3CA==

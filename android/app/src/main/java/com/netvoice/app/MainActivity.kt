@@ -3,7 +3,16 @@ package com.netvoice.app
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.widget.Toast
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioManager
 import android.media.MediaRecorder
@@ -43,15 +52,36 @@ import com.netvoice.app.ui.margins
 import com.netvoice.app.ui.pressable
 import com.netvoice.app.ui.rounded
 import com.netvoice.app.ui.vertical
+import com.netvoice.app.ui.UpdateActions
+import com.netvoice.app.ui.UpdatePanel
+import com.netvoice.app.ui.updateSummary
+import com.netvoice.app.update.InstallGate
+import com.netvoice.app.update.InstallOutcome
+import com.netvoice.app.update.UpdateConfig
+import com.netvoice.app.update.UpdateInstaller
+import com.netvoice.app.update.UpdateManager
+import com.netvoice.app.update.UpdateNotifier
+import com.netvoice.app.update.UpdatePhase
+import com.netvoice.app.update.UpdateUiState
+import com.netvoice.app.update.installGate
 
 /**
- * Single activity with three screens: connection (UI-01), communication selection (UI-03),
- * and push-to-talk (UI-02). All networking/audio state lives in [NetVoiceClient].
+ * Single activity with four screens: connection (UI-01), communication selection (UI-03),
+ * push-to-talk (UI-02) and Settings with Application Updates. All networking/audio state lives in
+ * [NetVoiceClient]; application updates live in the independent [UpdateManager].
  */
 class MainActivity : Activity() {
-    private enum class Screen { CONNECT, LOBBY, TALK }
+    private enum class Screen { CONNECT, LOBBY, TALK, SETTINGS }
 
     private lateinit var client: NetVoiceClient
+    private lateinit var updates: UpdateManager
+    private val updateListener = UpdateManager.Listener { renderUpdates(it) }
+    private lateinit var settingsView: View
+    private lateinit var updatePanel: UpdatePanel
+    private lateinit var connectUpdates: TextView
+    private lateinit var lobbyUpdateBanner: TextView
+    private lateinit var settingsInvite: InviteBanner
+    private var installDialog: AlertDialog? = null
     private lateinit var connectListening: Switch
     private lateinit var lobbyListening: Switch
     private var resumed = false
@@ -105,6 +135,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         client = NetVoiceClient.get(this)
+        updates = UpdateManager.get(this)
         applyAudioSource(intent)
         volumeControlStream = AudioManager.STREAM_MUSIC
         window.decorView.setBackgroundColor(Palette.BG)
@@ -113,14 +144,35 @@ class MainActivity : Activity() {
         connectView = buildConnect()
         lobbyView = buildLobby()
         talkView = buildTalk()
-        for (view in listOf(connectView, lobbyView, talkView)) container.addView(view)
+        settingsView = buildSettings()
+        for (view in listOf(connectView, lobbyView, talkView, settingsView)) container.addView(view)
         setContentView(container)
         showScreen(Screen.CONNECT)
+        updates.onAppStarted()
+        // Asked once, at the first start, because update notifications are on by default; never repeated.
+        if (!handleUpdateIntent(intent) && updates.shouldAskNotificationPermission()) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_UPDATE_NOTIFICATIONS)
+        }
     }
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         applyAudioSource(intent)
+        handleUpdateIntent(intent)
+    }
+
+    /**
+     * A tap on the update notification opens Application Updates. "Update Now" also starts the download; once it is
+     * verified, installation goes through the voice-session gate and Android's own confirmation screen.
+     */
+    private fun handleUpdateIntent(intent: android.content.Intent?): Boolean {
+        if (intent?.action != UpdateNotifier.ACTION_OPEN_UPDATES) return false
+        // Notification action buttons do not auto-cancel; the user has answered it.
+        UpdateNotifier.cancel(this)
+        openSettings()
+        if (intent.getBooleanExtra(UpdateNotifier.EXTRA_START_DOWNLOAD, false)) updates.startUpdate(installAfter = true)
+        intent.action = null
+        return true
     }
 
     /**
@@ -139,12 +191,16 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         client.activityStarted(stateListener)
+        updates.addListener(updateListener)
     }
 
     override fun onResume() {
         super.onResume()
         resumed = true
         if (hasWindowFocus()) client.activityResumed(stateListener)
+        // Returning from "Install unknown apps": continue a waiting installation once permission is granted.
+        if (updates.onResumed()) requestInstall()
+        renderUpdates(updates.current)
     }
 
     override fun onPause() {
@@ -160,6 +216,7 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
+        updates.removeListener(updateListener)
         client.activityStopped(stateListener, isChangingConfigurations)
         super.onStop()
     }
@@ -180,7 +237,24 @@ class MainActivity : Activity() {
     private fun handleBack(): Boolean = when (screen) {
         Screen.TALK -> { showScreen(Screen.LOBBY); true }
         Screen.LOBBY -> { moveTaskToBack(true); true }
+        Screen.SETTINGS -> { closeSettings(); true }
         Screen.CONNECT -> false
+    }
+
+    private fun openSettings() {
+        if (screen != Screen.SETTINGS) showScreen(Screen.SETTINGS)
+    }
+
+    /** Settings is reachable from any screen; leaving it returns to whatever the connection state calls for. */
+    private fun closeSettings() {
+        val state = client.latest
+        showScreen(
+            when {
+                state.link != Link.CONNECTED -> Screen.CONNECT
+                state.session != null -> Screen.TALK
+                else -> Screen.LOBBY
+            },
+        )
     }
 
     private fun updateBackHandling() {
@@ -197,8 +271,10 @@ class MainActivity : Activity() {
         }
     }
 
+    // API 33+ (including predictive back) is handled by the OnBackInvokedCallback in updateBackHandling();
+    // this override only serves Android 8–12, where onBackPressed is still the back mechanism.
     @Deprecated("Used only below API 33")
-    @Suppress("DEPRECATION")
+    @Suppress("DEPRECATION", "GestureBackNavigation")
     override fun onBackPressed() {
         if (!handleBack()) super.onBackPressed()
     }
@@ -268,6 +344,43 @@ class MainActivity : Activity() {
                 13f, Palette.MUTED,
             ).margins(top = 12),
         )
+        connectUpdates = updateEntry("Settings and application updates")
+        root.addView(connectUpdates.margins(top = 20))
+        return scrollScreen(root)
+    }
+
+    /** A tappable row that opens Settings › Application Updates and shows the current update status. */
+    private fun updateEntry(description: String): TextView = label("", 15f, Palette.TEXT).apply {
+        background = pressable(rounded(Palette.SURFACE, 12, Palette.BORDER))
+        setPadding(dp(16), dp(12), dp(16), dp(12))
+        minHeight = dp(52)
+        isClickable = true
+        contentDescription = description
+        setOnClickListener { openSettings() }
+    }
+
+    private fun buildSettings(): View {
+        val root = vertical().apply { setPadding(dp(20), dp(12), dp(20), dp(24)) }
+        root.addView(actionButton("◀ Back", Palette.BLUE, filled = false) { closeSettings() }.apply {
+            contentDescription = "Close settings"
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(label("Settings", 26f, Palette.TEXT, bold = true).margins(top = 12))
+        // Invitations stay answerable while Settings is open.
+        settingsInvite = InviteBanner()
+        root.addView(settingsInvite.root.margins(top = 8))
+        root.addView(label("Application Updates", 18f, Palette.TEXT, bold = true).margins(top = 16, bottom = 8))
+        updatePanel = UpdatePanel(this, object : UpdateActions {
+            override fun check() = updates.checkNow()
+            override fun updateNow() = updates.startUpdate(installAfter = true)
+            override fun remindLater() = updates.remindLater()
+            override fun cancelDownload() = updates.cancelDownload()
+            override fun install() = requestInstall()
+            override fun allowInstalls() = openInstallPermission()
+            override fun allowNotifications() = requestUpdateNotifications()
+            override fun setAutomatic(enabled: Boolean) = updates.setAutoCheck(enabled)
+            override fun openWebsite() = openDownloadWebsite()
+        })
+        root.addView(updatePanel.root)
         return scrollScreen(root)
     }
 
@@ -279,6 +392,13 @@ class MainActivity : Activity() {
         lobbyIdentity = label("", 14f, Palette.MUTED)
         titles.addView(lobbyIdentity)
         header.addView(titles, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(actionButton("⚙", Palette.BLUE, filled = false) { openSettings() }.apply {
+            contentDescription = "Settings and application updates"
+            minWidth = dp(52)
+            minimumWidth = dp(52)
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            rightMargin = dp(8)
+        })
         header.addView(actionButton("Disconnect", Palette.RED, filled = false) { client.disconnect() }.apply {
             minWidth = dp(120)
         })
@@ -287,6 +407,11 @@ class MainActivity : Activity() {
         root.addView(lobbyStatus.margins(top = 8))
         lobbyListening = listeningSwitch()
         root.addView(lobbyListening.margins(top = 8))
+        lobbyUpdateBanner = updateEntry("Update available. Open application updates.").apply {
+            background = pressable(rounded(Palette.SURFACE_ALT, 12, Palette.AMBER))
+            visibility = View.GONE
+        }
+        root.addView(lobbyUpdateBanner.margins(top = 8))
         lobbyNotice = noticeView()
         root.addView(lobbyNotice.margins(top = 8))
         lobbyInvite = InviteBanner()
@@ -377,11 +502,15 @@ class MainActivity : Activity() {
     }
 
     private fun showScreen(target: Screen) {
+        val entering = screen != target
         screen = target
         connectView.visibility = if (target == Screen.CONNECT) View.VISIBLE else View.GONE
         lobbyView.visibility = if (target == Screen.LOBBY) View.VISIBLE else View.GONE
         talkView.visibility = if (target == Screen.TALK) View.VISIBLE else View.GONE
+        settingsView.visibility = if (target == Screen.SETTINGS) View.VISIBLE else View.GONE
         updateBackHandling()
+        // The connection screen triggers a (throttled, internet-only) update check; it never waits for the server.
+        if (entering && target == Screen.CONNECT && ::updates.isInitialized) updates.onConnectionScreen()
         render(client.latest)
     }
 
@@ -453,10 +582,110 @@ class MainActivity : Activity() {
             }
             REQUEST_NOTIFICATIONS -> {
                 NetVoiceService.refreshNotifications()
+                updates.refreshPermissionState()
                 if (Manifest.permission.POST_NOTIFICATIONS in denied) {
                     client.notice("Allow NetVoice notifications to use listening and invitation controls outside the app.")
                 }
             }
+            // The same permission serves Background Listening, so refresh both.
+            REQUEST_UPDATE_NOTIFICATIONS -> {
+                NetVoiceService.refreshNotifications()
+                updates.refreshPermissionState()
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ application updates
+    /** Settings › Application Updates, the connection-screen entry and the lobby banner. Main thread. */
+    private fun renderUpdates(state: UpdateUiState) {
+        if (!::updatePanel.isInitialized) return
+        updatePanel.render(state)
+        val (summary, color) = updateSummary(state)
+        connectUpdates.text = SpannableStringBuilder("⚙  Settings and application updates\n").apply {
+            val start = length
+            append(summary)
+            setSpan(ForegroundColorSpan(color), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        val worthShowing = state.updateAvailable && state.phase != UpdatePhase.UNSUPPORTED &&
+            !(state.phase == UpdatePhase.AVAILABLE && state.snoozed)
+        lobbyUpdateBanner.text = "⬆  $summary · Tap to open Application Updates"
+        lobbyUpdateBanner.visibility = if (worthShowing) View.VISIBLE else View.GONE
+
+        // Only the visible Settings screen continues "Update Now" into installation, and never mid-transmission.
+        if (screen == Screen.SETTINGS && resumed && client.latest.ptt == Ptt.IDLE && updates.consumeAutoInstall()) {
+            requestInstall()
+        }
+        // Android's confirmation screen can only be started by a visible activity.
+        if (state.confirmationPending && resumed) launchInstallConfirmation()
+    }
+
+    /** Applies the voice-session gate before handing a verified update to Android's installer. */
+    private fun requestInstall() {
+        when (installGate(client.latest)) {
+            InstallGate.WAIT_FOR_PTT ->
+                Toast.makeText(this, "Release the talk button before installing the update.", Toast.LENGTH_LONG).show()
+            InstallGate.ALLOWED -> updates.install()
+            InstallGate.CONFIRM_DISCONNECT -> {
+                if (installDialog?.isShowing == true) return
+                val session = client.latest.session
+                val ending = when {
+                    session == null -> "your connection to the NetVoice server"
+                    session.isDirect -> "your private call with ${session.name} and your server connection"
+                    else -> "your connection to the ${session.name} channel"
+                }
+                installDialog = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                    .setTitle("Install the update now?")
+                    .setMessage(
+                        "NetVoice closes while Android installs the update. This ends $ending, and Background " +
+                            "Listening stops until you open NetVoice again. Saved settings are kept.",
+                    )
+                    .setPositiveButton("Install update") { _, _ -> updates.install() }
+                    .setNegativeButton("Not now", null)
+                    .show()
+            }
+        }
+    }
+
+    private fun launchInstallConfirmation() {
+        val confirm = updates.takeConfirmation() ?: return
+        try {
+            startActivity(confirm)
+        } catch (e: ActivityNotFoundException) {
+            updates.onInstallFinished(InstallOutcome.Failed("Android's installer could not be opened."))
+        }
+    }
+
+    /** Android's per-app "Install unknown apps" screen; onResume continues once it is allowed. */
+    private fun openInstallPermission() {
+        try {
+            startActivity(UpdateInstaller.permissionIntent(this))
+        } catch (e: ActivityNotFoundException) {
+            Toast.makeText(this, "Open Settings › Apps › NetVoice › Install unknown apps.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** Asks for notification permission while Android still allows it, otherwise opens NetVoice's notification settings. */
+    private fun requestUpdateNotifications() {
+        val canPrompt = Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+            (!updates.notificationPermissionAsked || shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS))
+        if (canPrompt) {
+            updates.noteNotificationPermissionRequested()
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_UPDATE_NOTIFICATIONS)
+            return
+        }
+        try {
+            startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+        } catch (e: ActivityNotFoundException) {
+            Toast.makeText(this, "Open Settings › Apps › NetVoice › Notifications.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun openDownloadWebsite() {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(UpdateConfig.WEBSITE)))
+        } catch (e: ActivityNotFoundException) {
+            Toast.makeText(this, "Open ${UpdateConfig.WEBSITE} in a web browser.", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -499,21 +728,26 @@ class MainActivity : Activity() {
             else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
 
-        // Navigation driven by session changes
+        // Navigation driven by session changes. Settings is left only by the user (Back), whatever the connection does;
+        // closing it then opens the screen the current connection state calls for.
         val sessionId = state.session?.id
-        if (!online && screen != Screen.CONNECT) {
-            showScreen(Screen.CONNECT)
-            return
-        }
-        if (online && screen == Screen.CONNECT) {
-            showScreen(if (sessionId != null) Screen.TALK else Screen.LOBBY)
-            return
-        }
-        if (sessionId != lastSessionId) {
+        if (screen == Screen.SETTINGS) {
             lastSessionId = sessionId
-            if (online) {
+        } else {
+            if (!online && screen != Screen.CONNECT) {
+                showScreen(Screen.CONNECT)
+                return
+            }
+            if (online && screen == Screen.CONNECT) {
                 showScreen(if (sessionId != null) Screen.TALK else Screen.LOBBY)
                 return
+            }
+            if (sessionId != lastSessionId) {
+                lastSessionId = sessionId
+                if (online) {
+                    showScreen(if (sessionId != null) Screen.TALK else Screen.LOBBY)
+                    return
+                }
             }
         }
 
@@ -523,6 +757,9 @@ class MainActivity : Activity() {
             renderTalk(state)
             lobbyInvite.render(state)
             talkInvite.render(state)
+            settingsInvite.render(state)
+        } else {
+            settingsInvite.root.visibility = View.GONE
         }
         val invite = state.invitation
         if (invite?.id != lastInviteId) {
@@ -772,6 +1009,7 @@ class MainActivity : Activity() {
         const val REQUEST_CONNECT = 1
         const val REQUEST_MIC = 2
         const val REQUEST_NOTIFICATIONS = 3
+        const val REQUEST_UPDATE_NOTIFICATIONS = 4
         const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
         // MIC, not VOICE_COMMUNICATION: half-duplex PTT needs no echo cancellation, and on the Galaxy A17
         // VOICE_COMMUNICATION captured ~40 dB lower than MIC (see DECISIONS.md, AUD-01).

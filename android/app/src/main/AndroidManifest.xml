@@ -1,7 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- TCP/UDP sockets to the local NetVoice server (no internet service is used). -->
+    <!-- TCP/UDP sockets to the local NetVoice server. Voice never uses the internet; the only internet traffic is
+         the HTTPS application-update check against the official GitHub release page. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- In-app update installation through PackageInstaller; Android still asks the user to confirm each install. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Find the Wi-Fi network to bind sockets to, even if Wi-Fi has no internet access. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Push-to-talk microphone capture (runtime permission). -->
@@ -39,5 +42,21 @@
         <receiver
             android:name=".ListeningActionReceiver"
             android:exported="false" />
+
+        <!-- Application updates. None is exported: PackageInstaller and the notification actions reach them through
+             this app's own explicit PendingIntents, and MY_PACKAGE_REPLACED comes from the system. -->
+        <receiver
+            android:name=".update.InstallResultReceiver"
+            android:exported="false" />
+        <receiver
+            android:name=".update.UpdateActionReceiver"
+            android:exported="false" />
+        <receiver
+            android:name=".update.PackageReplacedReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

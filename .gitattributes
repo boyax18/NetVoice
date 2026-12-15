@@ -1,0 +1,13 @@
+# Release artifacts are signed and checksummed byte for byte. Line-ending conversion (core.autocrlf) would
+# change their SHA-256 and break version.json.sig, so Git must store and check them out unchanged.
+*.apk binary
+*.png binary
+release/version.json -text
+release/version.json.sig -text
+release/SHA256SUMS.txt -text
+release/RELEASE_NOTES.md -text
+release/release-report.txt -text
+release/archive/** -text
+release/qr/** -text
+website/assets/** -text
+android/app/src/test/resources/update-fixture/** -text
