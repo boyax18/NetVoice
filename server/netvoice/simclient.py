@@ -46,6 +46,7 @@ from .security import TLS12_CIPHERS
 from .voicecrypto import KeyMaterial, ReceiveKey, SendKey
 
 SILENCE = bytes(FRAME_BYTES)
+RELEASE_SETTLE_S = 0.1  # pause between the last frame and talk_release (see SimClient.talk)
 
 
 def client_context(ca_file: str | Path, maximum_version: ssl.TLSVersion | None = None) -> ssl.SSLContext:
@@ -318,8 +319,14 @@ class SimClient:
             time.sleep(0.01)
         raise AssertionError("no talk_granted/talk_denied")
 
-    def talk(self, session_id: int, frames: Iterable[bytes], pace: bool = True) -> dict[str, Any]:
-        """Request the floor, send frames at 50 packets/s, and release. Returns the grant or denial."""
+    def talk(self, session_id: int, frames: Iterable[bytes], pace: bool = True,
+             settle: float = RELEASE_SETTLE_S) -> dict[str, Any]:
+        """Request the floor, send frames at 50 packets/s, and release. Returns the grant or denial.
+
+        The release waits ``settle`` seconds after the last frame. TCP and UDP are separate paths, so a release sent at
+        once can reach the server before the last datagram, which is then dropped as no longer from the speaker
+        (protocol/README.md §4.3, I-04). Pass ``settle=0`` to send the release immediately.
+        """
         reply = self.request_talk(session_id)
         if reply["type"] != "talk_granted":
             return reply
@@ -331,6 +338,8 @@ class SimClient:
                 if delay > 0:
                     time.sleep(delay)
             self.send_audio(session_id, burst, seq, frame)
+        if settle > 0:
+            time.sleep(settle)
         self.send({"type": "talk_release", "session_id": session_id, "burst_id": burst})
         return reply
 

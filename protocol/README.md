@@ -195,6 +195,8 @@ The server forwards an AUDIO datagram only if **all** checks pass, in this order
 6. Audio window: the `sequence` must be new and within the most recent **64** positions in the burst. A rate-limited sequence still counts as seen.
 7. Per-client rate limit: token bucket of **60 packets/s**, capacity **25**.
 
+Check 5 also applies to the end of a burst: once the server has processed `talk_release`, a datagram of that burst that is still in flight is dropped (`audio_drop_not_speaker`). TCP and UDP are separate paths and the server handles them in arrival order, so a release sent right after the last frame can overtake it; at most the last frame or two of a burst (20–40 ms) are lost. This is expected behaviour, not an error, and it is not specific to encryption.
+
 The server then seals the same inner plaintext separately for every other member of that session that has a registered endpoint, each with that member's downlink key and next packet number. The speaker never receives its own audio. Rejected packets are counted per reason in server diagnostics.
 
 The client plays an AUDIO datagram only if §4.1 succeeds under one of its downlink keys and it comes from the server's address and UDP port, has `session_id` equal to the client's current session, a speaker `client_id` other than its own, and a `burst_id` not older than the newest burst seen in that session. A newer `burst_id` resets the jitter buffer. All per-session audio state is cleared when the session changes or the connection is re-established.
