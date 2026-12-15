@@ -19,7 +19,7 @@ Status per task: `ENCRYPTION_TRACKER.md`. Two sources are kept apart. **Independ
 
 Observations, both documented limitations rather than defects:
 
-- **S-UDP-10, endpoint race.** A copied fresh REGISTER that arrives first moves the voice endpoint for up to 5 s. Confidentiality and integrity hold. Accepting it is an owner decision.
+- **S-UDP-10, endpoint race.** A copied fresh REGISTER that arrives first moves the voice endpoint for up to 5 s. Confidentiality and integrity hold. The owner decided to correct it (2026-12-16): challenge-response endpoint validation in `0f9df04`, independent retest pending.
 - **S-SES-01, no user authentication.** Anyone can use any free name.
 
 **Packet captures** (Npcap loopback, capture filter `tcp port 6000 or udp port 6001`, display filter `tcp.port == 6000 or udp.port == 6001`, tshark 4.6.8; the same 5-user scenario for 1.4.0 at `478c0c1` and 1.5.0 at `02352b9`):
@@ -41,6 +41,20 @@ A third capture was key-logged (two TLS 1.3 clients and one TLS 1.2 client). It 
 
 The captures, key logs and raw logs are kept out of Git; their SHA-256 values are in `verification/results/wireshark/SHA256SUMS`.
 
+### Independent results (Conversation 2), `b2719d7` [emulator] and [auto]
+
+Full record: `verification/README.md` §6–§9. Emulator results use the `bc166df` debug build on emulator-5590 (Android 17 / API 37) with the verifier's disposable test CA and a loopback server. They are not physical results.
+
+| Area | Result |
+|---|---|
+| Server identity and compatibility [emulator] | Expired, not yet valid, wrong IP, no EKU, other CA, withdrawn key (two certificates) and withdrawn CA: one attempt each, the specific message, nothing sent after the handshake, service stopped. Server 1.3.0: "Incompatible server version", no retry. Published 1.4.0 app against server 1.5.0: version message, no retry. A clientAuth-only certificate got the generic message (V-04, fixed in `e4f5bef`) |
+| Communication [emulator] | TLS 1.3; group voice 150/150; phone push-to-talk 197/197 while a second request got `talk_denied busy`; invitation, accept, private call 150/150; session isolation; reconnection after a 15 s server outage; Wi-Fi off 14 s and back |
+| Background Listening [emulator] | Home, recent-app dismissal, forced-Doze screen-off, 10 min 40 s screen-off (4 × 150/150), background invitation; one TLS connection throughout; wake lock released on Disconnect, on switching off and after identity failures; locked-screen capture encrypted only; no background microphone; CPU about 0.3 % of one core. Battery not measurable |
+| Performance [auto] | 1.4.0 against 1.5.0 on loopback, server code identical to `3a9d863`, before the S-UDP-10 correction: 0 loss in every phase; one-way voice latency unchanged within 0.1 ms (1→1), +0.3–0.5 ms median at fan-out 40; TLS handshake 2.4 ms median, 3.3–3.8 ms p95; push-to-talk grant about +0.6 ms; server CPU per forwarded datagram about +15–25 %; memory about +7–8 MB; voice overhead +3.9 %. Thresholds: `ENCRYPTION_TRACKER.md` |
+| Suites at `3a9d863` [auto] | Server 140 OK, release tools 44 OK, 31 server security tests 29 PASS / 0 FAIL / 2 observations |
+| V-03a retest at `d221b45` [auto] | 10/10 failure-path runs pass; T1, T2, T4 pass |
+| Physical | **Deferred by the owner (2026-12-16); not run and not passed** (`verification/PHYSICAL_TEST_CHECKLIST.md`) |
+
 ### Developer checks (Conversation 1)
 
 | Check | Command or method | Result |
@@ -52,6 +66,9 @@ The captures, key logs and raw logs are kept out of Git; their SHA-256 values ar
 | 1.5.0 release plan | `prepare_release.py check --plan release/plans/1.5.0.json --skip-keystores` at `3efde22` | CHECK PASSED. A release build is refused while `release/trust/netvoice-comm-ca.pem` is missing |
 | Dependency vulnerabilities | OSV.dev batch query for the 3 pinned server packages (cryptography 51.0.1, cffi 2.1.1, pycparser 3.12) and the 38 Maven libraries resolved into the APK (including WorkManager 2.12.0, kotlin-stdlib 2.2.10, coroutines 1.9.0) | **0 advisories** for 41 package versions |
 | Secret scan | Tracked files searched for private-key markers, keystore and key-file extensions and password assignments | No private key, keystore or password tracked. The two tracked PEM files are public certificates. Private-key marker strings appear only in scanner code and fake test fixtures. `.netvoice-dev/` (development CA) is ignored |
+| Server suite, S-UDP-10 correction | `.venv\Scripts\python -B -m unittest discover -s server/tests` on the `0f9df04` content | **146 OK** (6 new hub tests and 1 attack test for the challenge). Intermittent I-04: one session-isolation test missed 1 of 10 frames in 2 of about 8 full runs while other loopback servers were busy |
+| Android JVM, debug build, lint, V-04 | `gradlew.bat --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:lintDebug` at `e4f5bef` | **134/134**, BUILD SUCCESSFUL, lint 0 errors, 42 warnings |
+| Shared test vectors | `protocol/make_test_vectors.py` run twice | Byte-identical; 6 valid, 6 unauthentic, 9 invalid datagrams |
 | Capture scenario failure path (V-03, V-03a) | Stand-in for tshark, with a child process holding the file as dumpcap does; nothing captured, ports 6000/6001 not used | Both `--ca` positions parse. File held 3 s: deleted after retries. Held 15 s: plain message, original error kept, no traceback |
 
 **Developer emulator smoke test** [emulator, developer]. Setup: emulator-5590, Android 17 / API 37 image; 1.5.0 debug build with a disposable development CA; server bound to 127.0.0.1 and reached from the emulator as 10.0.2.2; a TLS simulated client as the second user. Results:
@@ -60,15 +77,15 @@ The captures, key logs and raw logs are kept out of Git; their SHA-256 values ar
 - **Private call:** invitation → accept → private call (150/150) → return to General.
 - **Background Listening:** with the switch ON, the wake lock was acquired. Home and a forced-Doze screen-off kept the user online and the lock held, and 150/150 frames arrived with the screen off. Disconnect released the lock and stopped the service. One TLS connection throughout.
 - **Untrusted server:** "Server identity verification failed …", with no retry.
+- **S-UDP-10 correction** (`0f9df04` content): the voice endpoint was validated 136 ms after connecting, with one challenge per connection and none for keepalives; 150/150 frames; Background Listening ON through Home and a forced-Doze screen-off on one connection; Disconnect released the wake lock.
 - **Version mismatches:** the 1.5.0 app against server 1.3.0 showed "Incompatible server version …", with no retry, after fixing I-03 (`2af0033`). The published 1.4.0 APK against server 1.5.0 showed "This app version does not match the server version.", with no retry.
 
 These are emulator results from the implementation session. They are not independent verification and not physical evidence. The emulator does not suspend its CPU, so the screen-off wake-lock hypothesis still needs a physical phone.
 
 **Not yet performed:**
 
-- independent emulator verification of 1.5.0;
-- any physical-phone test of 1.5.0, including the BLR gate and battery measurement;
-- performance measurements other than bandwidth (handshake time, PTT response, latency, jitter, CPU, memory, concurrency);
+- independent retest of `0f9df04` (S-UDP-10) and `e4f5bef` (V-04), and performance measured again on them;
+- any physical-phone test of 1.5.0, including battery measurement: deferred by the owner, not passed;
 - deployment rehearsal against a production-CA certificate.
 
 ## NetVoice 1.5.0 server-side encryption tests (ENC-03, 04, 06–09, 15; 2026-12-15)
