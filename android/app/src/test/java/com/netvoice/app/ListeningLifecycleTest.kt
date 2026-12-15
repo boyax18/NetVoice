@@ -2,6 +2,7 @@ package com.netvoice.app
 
 import org.junit.Assert.*
 import org.junit.Test
+import java.io.File
 
 class ListeningLifecycleTest {
     @Test
@@ -10,6 +11,50 @@ class ListeningLifecycleTest {
         assertFalse(shouldKeepConnection(activityVisible = false, serviceRequested = false))
         assertTrue(shouldKeepConnection(activityVisible = true, serviceRequested = false))
         assertTrue(shouldKeepConnection(activityVisible = false, serviceRequested = true))
+    }
+
+    /** Regression: Home, recent-app dismissal and screen lock must keep a Background Listening connection. */
+    @Test
+    fun leavingTheAppKeepsTheConnectionOnlyWhileBackgroundListeningOwnsIt() {
+        // A reinstall (for example 1.3.0 -> 1.4.0, required by the signing-key change) clears the saved
+        // preference, so the state starts OFF and leaving the app disconnects until the user turns it on again.
+        val reinstalled = UiState()
+        assertFalse(reinstalled.backgroundListening)
+        // Activity stopped (Home, recents swipe, screen lock): only a listening service keeps the user online.
+        assertFalse(shouldKeepConnection(activityVisible = false, serviceRequested = reinstalled.backgroundListening))
+        assertTrue(shouldKeepConnection(activityVisible = false, serviceRequested = true))
+    }
+
+    /** Regression: the CPU must stay awake for heartbeats while the listening service owns the connection. */
+    @Test
+    fun listeningCpuHoldIsAcquiredOnceAndReleasedOnce() {
+        var acquired = 0
+        var released = 0
+        val cpu = ListeningCpuHold(acquire = { acquired++ }, release = { released++ })
+        cpu.drop()
+        assertEquals(0, released)
+        cpu.hold()
+        cpu.hold()
+        assertTrue(cpu.held)
+        assertEquals(1, acquired)
+        cpu.drop() // stopActive (manual disconnect, lost connection, switch turned off)
+        cpu.drop() // the following onDestroy
+        assertFalse(cpu.held)
+        assertEquals(1, released)
+        cpu.hold() // a later listening session
+        assertEquals(2, acquired)
+    }
+
+    /** Regression: the service must survive task removal and be allowed to hold the CPU. */
+    @Test
+    fun manifestKeepsTheListeningServiceAcrossTaskRemoval() {
+        val manifest = File("src/main/AndroidManifest.xml").readText()
+        assertTrue(manifest.contains("android.permission.WAKE_LOCK"))
+        val service = Regex("<service[^>]*\\.NetVoiceService\"[^>]*/>").find(manifest)?.value
+        assertNotNull(service)
+        assertTrue(service!!.contains("android:foregroundServiceType=\"mediaPlayback\""))
+        assertFalse("recent-app dismissal must not stop Background Listening", service.contains("stopWithTask"))
+        assertFalse(manifest.contains("excludeFromRecents"))
     }
 
     @Test

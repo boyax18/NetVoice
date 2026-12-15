@@ -28,6 +28,29 @@ internal class ListeningLifecycle {
     }
 }
 
+/**
+ * Keeps the CPU running while Background Listening owns the connection. A foreground service alone does not
+ * stop the CPU from suspending once the screen is off and playback is idle, and while it is suspended the
+ * controller's uptime-based heartbeat stops, so the server drops the user after its heartbeat timeout. Held
+ * only by the promoted listening service, it never starts audio capture. Main thread only.
+ */
+internal class ListeningCpuHold(private val acquire: () -> Unit, private val release: () -> Unit) {
+    var held = false
+        private set
+
+    fun hold() {
+        if (held) return
+        acquire()
+        held = true
+    }
+
+    fun drop() {
+        if (!held) return
+        held = false
+        release()
+    }
+}
+
 /** Only the visible app or a user-requested foreground service may keep the LAN client live. */
 internal fun shouldKeepConnection(activityVisible: Boolean, serviceRequested: Boolean): Boolean =
     activityVisible || serviceRequested

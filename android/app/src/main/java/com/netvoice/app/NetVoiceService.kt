@@ -14,6 +14,7 @@ import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 
@@ -24,10 +25,16 @@ class NetVoiceService : Service() {
     private var token: String? = null
     private var currentStatus: ListeningStatus? = null
     private var currentInvitation: ListeningInvitation? = null
+    private lateinit var cpu: ListeningCpuHold
 
+    @SuppressLint("WakelockTimeout") // Held for the listening session; released in onDestroy and stopActive.
     override fun onCreate() {
         super.onCreate()
         client = NetVoiceClient.get(this)
+        val wakeLock = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "NetVoice:BackgroundListening")
+            .apply { setReferenceCounted(false) }
+        cpu = ListeningCpuHold(acquire = wakeLock::acquire, release = wakeLock::release)
         notifications = getSystemService(NotificationManager::class.java)
         notifications.createNotificationChannel(
             NotificationChannel(STATUS_CHANNEL, "Background Listening", NotificationManager.IMPORTANCE_LOW),
@@ -64,11 +71,12 @@ class NetVoiceService : Service() {
         currentStatus = status
         currentInvitation = null
         active = this
-        if (!client.attachListeningService(requested, ::onState)) stopSelf(startId)
+        if (client.attachListeningService(requested, ::onState)) cpu.hold() else stopSelf(startId)
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
+        cpu.drop()
         if (active === this) active = null
         notifications.cancel(INVITATION_ID)
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -176,6 +184,7 @@ class NetVoiceService : Service() {
         internal fun stopActive(token: String) {
             active?.takeIf { it.token == token }?.apply {
                 active = null
+                cpu.drop()
                 notifications.cancel(INVITATION_ID)
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
