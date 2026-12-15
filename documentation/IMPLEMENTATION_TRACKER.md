@@ -108,7 +108,9 @@ Automatic application updates and distribution are tracked as UPD-01 … UPD-13 
 
 ## NetVoice 1.5.0 (separate tracker)
 
-Communication encryption is tracked as ENC-01 … ENC-18 in `ENCRYPTION_TRACKER.md` with its own denominator of 18; the design proposal is `SECURITY_ARCHITECTURE.md`. Task 1 (1.4.0) was accepted by the owner on 2026-12-15 (`UPDATER_TRACKER.md`).
+Communication encryption is tracked as ENC-01 … ENC-18 in `ENCRYPTION_TRACKER.md` with its own denominator of 18. It does not change the 32 IDs or the counts below. The owner approved the design (`SECURITY_ARCHITECTURE.md`, D1–D5) on 2026-12-15. Task 1 (1.4.0) was accepted by the owner on 2026-12-15 (`UPDATER_TRACKER.md`).
+
+From 1.5.0 the protocol is version 2: TLS on TCP 6000 and AES-256-GCM on UDP 6001. The 1.3.0 server and 1.4.0 app behaviour verified by the IDs below still describes those versions. The same functions in 1.5.0 (sessions, invitations, floor control, Background Listening) are re-verified under ENC-10, ENC-11, ENC-15 and the BLR gate.
 
 ## Progress
 

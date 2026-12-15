@@ -2,10 +2,11 @@
 
 ## By design
 
-- **No security.** No authentication, confidentiality, or encryption. Use on trusted local networks only.
+- **No user authentication.** Usernames are display names, not verified identities. Anyone with the public app and a path to the server can connect with any unused name and join any group channel. A connected name cannot be taken over without its session token. Private calls stay limited to their two members.
+- **Up to 1.4.0: no encryption.** Versions 1.4.0 and earlier send control messages and voice in clear. 1.5.0 encrypts them; see "Communication encryption (1.5.0)" below.
 - **Background Listening is opt-in.** With it off, leaving the app disconnects it and returning starts a reconnect. With it on, the foreground service receives voice and invitations over the local Wi-Fi connection when Android permits. A completely powered-off phone cannot receive live voice. Force-stop ends the service, and deep Doze or device battery restrictions can interrupt LAN access. Notification controls depend on Android notification and lock-screen settings.
 - **Half-duplex.** One speaker per session (default) or per server (`--floor global`). Maximum talk time 60 s by default.
-- **Uncompressed audio.** PCM at 256 kbps per stream (~275 kbps on the network). The server sends one copy per listener.
+- **Uncompressed audio.** PCM at 256 kbps per stream (~275 kbps on the network; about 286 kbps with 1.5.0 encryption). The server sends one copy per listener.
 - **Manual configuration.** IPv4 only. The Windows console updates its address list, and users replace an outdated server IP on the phone. A server listening on one explicitly selected IP needs a restart if that IP disappears.
 - **Fixed groups.** Group channels are set when the server starts; users cannot create groups.
 - **Private calls and invitations.** A call to an idle receiver starts if the caller's floor is clear. Receivers in groups and private calls can accept or decline. Each user can have one pending invitation, which expires after 30 s. An accepted switch can wait up to 60 s for active transmissions. The client discards any still-buffered audio from the old session at the switch.
@@ -28,9 +29,25 @@
 - **1.3.0 and earlier.** These were debug-signed, have no updater, and must be uninstalled once and reinstalled from the website (their saved username, server address and options are lost). See `DECISIONS.md` (D-UPD-02).
 - **No downgrade.** The updater accepts only higher versionCodes, and Android cannot downgrade in place. A faulty release is corrected by publishing a newer version (`RELEASE.md`).
 - **Single trust root.** Losing the APK signing key would prevent in-place updates for all installations; losing the metadata key stops automatic updates until users install a new version manually. Backups and recovery are described in `RELEASE.md`.
-- **Communication is still unencrypted.** Update downloads are protected by HTTPS and signatures, but voice and control traffic are not (planned for 1.5.0).
+- **1.4.0 communication is unencrypted.** Update downloads are protected by HTTPS and signatures, but 1.4.0 voice and control traffic are not. 1.5.0 encrypts them.
+
+## Communication encryption (1.5.0)
+
+- **Not end-to-end.** The server decrypts each speaker's voice and re-encrypts it for every listener. The server, and anyone who controls its host or its private key, can hear voice and read control messages.
+- **Metadata stays visible.** An observer on the network can still see addresses, ports, packet sizes and timing (when and for how long someone talks), and key ids. With TLS 1.2 (Android 8–9) the server certificate is visible too.
+- **Server identity depends on the owner's CA.** Phones trust only the Communication CA compiled into the app. If its private key or a server key is compromised, the fix is a new app release that lists the key as withdrawn, and phones are protected only once they update. There is no online revocation.
+- **Certificates name IP addresses.** Phones refuse an address that the server's certificate does not name. If the server's IP changes, a new certificate must be issued (no app update needed).
+- **Clock dependence.** A phone whose date is outside the certificate's validity shows "Server identity verification failed" until its date and time are corrected.
+- **Coordinated cutover.** App 1.5.0 works only with server 1.5.0, and app 1.4.0 only with server 1.3.0. Users who have not updated cannot connect after the server is upgraded until they install 1.5.0 (internet needed once). There is no plaintext transition mode. Android cannot downgrade an app, so a rollback after publication means another release (`DEPLOYMENT.md` §5).
+- **Endpoint race (S-UDP-10).** Someone who can copy a phone's voice registration and deliver it first from another address can redirect that phone's voice for up to 5 s, until its next registration. The redirected packets stay encrypted for the phone, so this affects availability, not confidentiality or integrity. Whether to accept it for 1.5.0 is an owner decision (`ENCRYPTION_TRACKER.md`).
+- **TLS 1.2 session resumption.** Android 8–9 phones using TLS 1.2 can resume a TLS session from the server's memory cache. Each connection still receives a new session token and new voice keys.
+- **Older Android versions.** Android 8–9 have no TLS 1.3 and may lack current security updates for their TLS libraries.
+- **Server platform.** The deployed server's Python must use an OpenSSL release that still receives security fixes (OpenSSL 3.0 reached end of life on 2026-09-07; `DEPLOYMENT.md`).
+- **Availability.** Encryption does not prevent flooding or Wi-Fi jamming. The server only bounds its own resource use: connection limits, timeouts, and dropping forged datagrams before decryption.
 
 ## Verification gaps (update as tests are performed)
+
+- **1.5.0 encryption:** the server and wire format were verified independently with automated tests and simulated clients on loopback (Conversation 2). That covers the TLS policy, no plaintext fallback, modified, replayed and cross-session datagrams, certificate checks, and before-and-after captures with a key-logged decryption proof. On the Android emulator, only a developer smoke test was run: it is not counted as verification. No physical phone has run 1.5.0. Performance beyond bandwidth has not been measured yet. Background Listening on 1.5.0, including the wake lock with the screen off, needs a physical phone. See `ENCRYPTION_TRACKER.md`.
 
 - **1.4.0 updater:** 1.4.0 is published and the website and QR destination are live. The public APK was installed on one physical phone (owner report). Automatic update installation was verified on the native Windows emulator with an isolated signed feed; it has not been tested on a physical phone, and no update has yet been delivered to a phone by the live GitHub release. The hosted CI emulator diagnostic still fails before installer confirmation. See `UPDATER_TRACKER.md`.
 

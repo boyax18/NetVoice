@@ -36,13 +36,21 @@ Task 1 (NetVoice 1.4.0) is closed and accepted under the revised acceptance crit
 - The manual publication policy above applies unchanged to 1.5.0: do not publish 1.5.0 before the owner approves coordinated server deployment readiness.
 - **School server (192.168.3.32) safety.** The server is school property hosting unrelated Docker applications. Do not access or deploy to it; do not modify, stop, restart, remove or replace containers or services; do not change firewall, router, DHCP, DNS, VLAN, routing or IP settings; do not use sudo, bypass access restrictions, expose ports or touch unrelated systems, databases or files; do not interrupt users. Rehearse deployment locally. Actual deployment requires separate owner and school administrator authorization.
 - Keep TCP 6000 and UDP 6001 unless a change is technically necessary and separately approved. Capture packets only on locally controlled devices and networks, never unrelated school traffic.
+- **Approved architecture (2026-12-15, decisions D1–D5 in `documentation/SECURITY_ARCHITECTURE.md` §10):**
+  - TLS 1.2/1.3 on TCP 6000 and AES-256-GCM on UDP 6001 (protocol 2);
+  - pinned, hash-checked pyca/cryptography as the server's only third-party package;
+  - a private NetVoice Communication CA compiled into the app;
+  - a coordinated cutover with no plaintext transition mode.
+- **Required gate.** Background Listening (BLR in `documentation/ENCRYPTION_TRACKER.md`) is a required Task 2 acceptance condition (owner direction, 2026-12-15).
+- **Roles (owner direction, 2026-12-15).** One session implements and fixes; a separate verification session tests committed snapshots in its own worktree and keeps its record in `verification/`. The implementation session does not modify the verifier's worktree or files, and records independent verification only from the verifier's evidence. Coordinate the shared emulator and loopback ports 6000/6001; otherwise use ports chosen by the operating system on 127.0.0.1.
+- Run the server, its tests and the release tool with the repository's `.venv` Python (`pip install --require-hashes -r server/requirements.txt`). Never install `cryptography` globally.
 
 ## Engineering requirements
 
 - Work within the authorized tasks (ENV-04 through FIN-03, UPD-01 through UPD-13, and ENC-01 through ENC-18) and the approved scope in `documentation/PROJECT_SCOPE.md`.
 - Inspect the relevant workspace and current Git state before changing files. Preserve existing functionality and unrelated user data.
 - Resolve conflicting requirements against the approved project scope and record material technical decisions in `documentation/DECISIONS.md`.
-- Keep changes focused, maintainable, and consistent with the native Kotlin Android client and Python standard-library server.
+- Keep changes focused, maintainable, and consistent with the native Kotlin Android client and the Python server (standard library plus the approved pinned `cryptography` from 1.5.0).
 - Do not add cloud services, databases, or frameworks without approval.
 - Never modify global development configuration or install/downgrade global tools without authorization. Explain why any extra SDK component or JDK is needed before installing it.
 - Keep secrets, local machine configuration, and unrelated packet captures out of version control.

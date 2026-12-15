@@ -14,6 +14,8 @@ Requirements: Android 8.0 or newer. Downloading needs internet once; talking doe
 
 After reinstalling from 1.3.0, turn **Background Listening** on again; the uninstall resets it to off.
 
+**NetVoice 1.5.0 encrypts your conversations** and works only with a NetVoice 1.5.0 server. The coordinator updates the server first; then update the app (section 6). An older app connected to an updated server shows "This app version does not match the server version": update the app, and it connects again. Your settings are kept.
+
 ## Before you start
 
 - Connect to the Wi-Fi that can reach the NetVoice laptop. A permitted route can also reach a server on another local network.
@@ -26,6 +28,7 @@ After reinstalling from 1.3.0, turn **Background Listening** on again; the unins
 2. Enter your **Username** (1–24 letters, digits, spaces, `.`, `_` or `-`). Everyone sees this name.
 3. Enter the **Server IP address**.
 4. Tap **Connect**. Allow **Microphone** access so you can talk. On Android 17, also allow **local network** access.
+5. The app shows **Connecting…**, then **Establishing secure connection…**, then **● Secure connection established** once it has checked that the server is the genuine NetVoice server for that address. Your username is sent only after that check. **Encrypted voice link ready** means voice is protected too.
 
 The app remembers your username and server address next time.
 
@@ -88,6 +91,13 @@ Your username, server address and options are kept during an update. If a check 
 
 | Message | Meaning |
 |---|---|
+| Establishing secure connection… | NetVoice is setting up encryption and checking the server's identity |
+| ● Secure connection established | The server's identity was verified and the connection is encrypted. NetVoice shows this only after every check has passed |
+| Server identity verification failed: … | NetVoice could not confirm that this is the genuine NetVoice server for the address you typed, so it sent nothing. Check the server IP address. If the message mentions the date and time, correct the phone's date and time. Otherwise tell the NetVoice administrator; do not keep retrying, and there is no way to skip this check |
+| Encryption establishment failed … | A secure connection could not be agreed with the server, so nothing was sent. NetVoice tries again while reconnecting; tell the administrator if it continues |
+| Incompatible server version: … | The server is older than your app and does not encrypt. The coordinator must update the server to NetVoice 1.5.0. NetVoice never falls back to an unencrypted connection |
+| This app version does not match the server version | Your app is older than the server (for example 1.4.0 with a 1.5.0 server). Update the app (section 6) |
+| Connection lost. … Retrying (attempt …) | The connection dropped; the app reconnects securely when the Wi-Fi and server are back |
 | Waiting for Wi-Fi with an IPv4 address | Join the intended Wi-Fi. NetVoice resumes its connection attempt when Wi-Fi has an IPv4 address |
 | Retrying (attempt …) | The app retries the saved IP. Replace it if the server console shows a different one. On reconnection to the saved IP, the app rejoins your group |
 | Voice link connecting… | Control is connected while NetVoice waits for a reply from the server's voice port |
@@ -108,6 +118,13 @@ Your username, server address and options are kept during an update. If a check 
 
 ## Privacy notice
 
-NetVoice voice is **not encrypted**. Anyone with access to the same network and the right tools could capture it. Do not use it for confidential information. NetVoice does not record or store voice messages.
+From version 1.5.0, NetVoice **encrypts** your voice and its control messages (names, calls, invitations) between your phone and the NetVoice server, and checks the server's identity before sending anything. This protects against other people on the same Wi-Fi listening in or changing what is sent. Keep in mind:
+
+- **It is not end-to-end encryption.** The NetVoice server decrypts voice to pass it on, so whoever runs the server could listen.
+- **Usernames are not verified.** Anyone with the app on the network can choose any free name. Recognise colleagues by voice, not only by name.
+- **Some information stays visible on the network:** that a phone is using NetVoice, the server's address, and when and for how long someone talks.
+- **NetVoice 1.4.0 and earlier are not encrypted.** Update to 1.5.0.
+
+Do not use NetVoice for highly confidential information. NetVoice does not record or store voice messages.
 
 Update checks contact only GitHub (the official NetVoice release page) over HTTPS. They send no username, server address or voice data; GitHub sees the phone's internet address like any website visit.

@@ -2,6 +2,75 @@
 
 Evidence labels: **[auto]** automated/simulated clients, **[emulator]** Android virtual device, **[1-phone]** one physical phone, **[N-phone]** several physical phones, **[owner]** owner-supplied, **[agent]** checked by the agent on this laptop.
 
+## NetVoice 1.5.0 client, independent verification and developer checks (ENC-03 … ENC-17; 2026-12-15 to 2026-12-16)
+
+Status per task: `ENCRYPTION_TRACKER.md`. Two sources are kept apart. **Independent** results come from the verification session (Conversation 2). It tested committed snapshots in its own worktrees with its own development CA and its own protocol-2 client (`verification/lib/nv2client.py`), and its record is `verification/README.md`, committed as `45eaa45`. **Developer** results come from the implementation session; they are not counted as verification.
+
+### Independent results (Conversation 2) [auto]
+
+| Commit | Check | Result |
+|---|---|---|
+| `02352b9` | 31 server security tests (`verification/security/server_security.py`; ports chosen by the OS on 127.0.0.1) | **29 PASS, 0 FAIL, 2 OBSERVATION**, the same in 3 consecutive runs |
+| `80343ef` | The same 31 tests | 29 PASS, 0 FAIL, 2 OBSERVATION |
+| `80343ef` | Server, release tools, Android JVM + debug build + lint | 140 OK; 44 OK; **132/132**, BUILD SUCCESSFUL, lint 0 errors / 40 warnings |
+| `5eb3b00` | Android JVM + debug build | 128/128 (defect V-01 of `02352b9`/`1afe03f` resolved) |
+| `bc166df` | Android JVM + lint; withdrawn-key build checks | 132/132, lint 0 errors. A list with a comment and a duplicate compiled one key; a listed CA compiled its hash; an uppercase value stopped the build |
+| `bc166df` | Capture scenario retest (V-03) | Both `--ca` positions pass with real tshark (all frames delivered, 0 non-6000/6001 packets, 0 plaintext markers). The busy-port refusal passes. Partial-file deletion failed in 7 of 10 runs (V-03a) → fixed in `d221b45`, retest pending |
+
+Observations, both documented limitations rather than defects:
+
+- **S-UDP-10, endpoint race.** A copied fresh REGISTER that arrives first moves the voice endpoint for up to 5 s. Confidentiality and integrity hold. Accepting it is an owner decision.
+- **S-SES-01, no user authentication.** Anyone can use any free name.
+
+**Packet captures** (Npcap loopback, capture filter `tcp port 6000 or udp port 6001`, display filter `tcp.port == 6000 or udp.port == 6001`, tshark 4.6.8; the same 5-user scenario for 1.4.0 at `478c0c1` and 1.5.0 at `02352b9`):
+
+| Measure | 1.4.0 | 1.5.0 |
+|---|---|---|
+| Readable control message types | 15 | 0 |
+| Usernames found in the bytes | 279 | 0 |
+| Session / UDP tokens readable | 5 / 5 | 0 / 0 |
+| Voice datagrams carrying the 440 Hz tone | 400 of 400 | 0 of 400 |
+| TCP connections that start with a TLS handshake | 0 | 5 of 5 (TLS 1.3, TLS_AES_256_GCM_SHA384) |
+| Total bytes for the scenario | 322 351 | 343 713 (+6.6 %) |
+
+A third capture was key-logged (two TLS 1.3 clients and one TLS 1.2 client). It shows what the ciphertext is, because unreadable bytes alone prove nothing:
+
+- With the TLS secrets, tshark decrypts the `welcome` messages that carry the voice keys.
+- With those keys, 50/50 uplink and 50/50 downlink frames decrypt to exactly the tone that was sent.
+- With the wrong key, or with one ciphertext bit flipped, 0 of 50 decrypt.
+
+The captures, key logs and raw logs are kept out of Git; their SHA-256 values are in `verification/results/wireshark/SHA256SUMS`.
+
+### Developer checks (Conversation 1)
+
+| Check | Command or method | Result |
+|---|---|---|
+| Server suite | `.venv\Scripts\python -m unittest discover -s server/tests` at `80343ef` | **140 OK** |
+| Android JVM, debug build, lint | `gradlew.bat --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:lintDebug` at `2af0033` | **132/132**, BUILD SUCCESSFUL, lint 0 errors, 42 warnings |
+| Release tools, QR and website | `.venv\Scripts\python -m unittest discover -s release/tools/tests` at `3efde22` | **44 OK** |
+| Disposable-key signing self-test | `prepare_release.py check --plan release/plans/1.4.0.json --skip-keystores --signing-selftest` at `91b22ef` | CHECK PASSED (v2+v3, withdrawn keys: none) |
+| 1.5.0 release plan | `prepare_release.py check --plan release/plans/1.5.0.json --skip-keystores` at `3efde22` | CHECK PASSED. A release build is refused while `release/trust/netvoice-comm-ca.pem` is missing |
+| Dependency vulnerabilities | OSV.dev batch query for the 3 pinned server packages (cryptography 51.0.1, cffi 2.1.1, pycparser 3.12) and the 38 Maven libraries resolved into the APK (including WorkManager 2.12.0, kotlin-stdlib 2.2.10, coroutines 1.9.0) | **0 advisories** for 41 package versions |
+| Secret scan | Tracked files searched for private-key markers, keystore and key-file extensions and password assignments | No private key, keystore or password tracked. The two tracked PEM files are public certificates. Private-key marker strings appear only in scanner code and fake test fixtures. `.netvoice-dev/` (development CA) is ignored |
+| Capture scenario failure path (V-03, V-03a) | Stand-in for tshark, with a child process holding the file as dumpcap does; nothing captured, ports 6000/6001 not used | Both `--ca` positions parse. File held 3 s: deleted after retries. Held 15 s: plain message, original error kept, no traceback |
+
+**Developer emulator smoke test** [emulator, developer]. Setup: emulator-5590, Android 17 / API 37 image; 1.5.0 debug build with a disposable development CA; server bound to 127.0.0.1 and reached from the emulator as 10.0.2.2; a TLS simulated client as the second user. Results:
+
+- **Secure connection and voice:** TLS 1.3, "● Secure connection established", "Encrypted voice link ready". Group downlink 150/150 frames, with 0 authentication failures and 0 replays. Every captured uplink frame was forwarded.
+- **Private call:** invitation → accept → private call (150/150) → return to General.
+- **Background Listening:** with the switch ON, the wake lock was acquired. Home and a forced-Doze screen-off kept the user online and the lock held, and 150/150 frames arrived with the screen off. Disconnect released the lock and stopped the service. One TLS connection throughout.
+- **Untrusted server:** "Server identity verification failed …", with no retry.
+- **Version mismatches:** the 1.5.0 app against server 1.3.0 showed "Incompatible server version …", with no retry, after fixing I-03 (`2af0033`). The published 1.4.0 APK against server 1.5.0 showed "This app version does not match the server version.", with no retry.
+
+These are emulator results from the implementation session. They are not independent verification and not physical evidence. The emulator does not suspend its CPU, so the screen-off wake-lock hypothesis still needs a physical phone.
+
+**Not yet performed:**
+
+- independent emulator verification of 1.5.0;
+- any physical-phone test of 1.5.0, including the BLR gate and battery measurement;
+- performance measurements other than bandwidth (handshake time, PTT response, latency, jitter, CPU, memory, concurrency);
+- deployment rehearsal against a production-CA certificate.
+
 ## NetVoice 1.5.0 server-side encryption tests (ENC-03, 04, 06–09, 15; 2026-12-15)
 
 **[auto]** Windows 11, Python 3.13.7 (OpenSSL 3.0.16) in the repository's `.venv` with `server/requirements.txt` installed by `python -m pip install --require-hashes -r server/requirements.txt` (cryptography 51.0.1, cffi 2.1.1, pycparser 3.12). Every certificate and key is disposable and generated at test time (`server/tests/support.py`). The server runs on 127.0.0.1 with ephemeral ports; the clients are simulated, not phones. These results cover the server and the simulator only: the Android app does not yet speak protocol 2.

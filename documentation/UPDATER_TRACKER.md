@@ -46,6 +46,8 @@ The owner accepted NetVoice 1.4.0 under the revised acceptance criteria: mandato
 
 Not passed and not claimed: the hosted emulator diagnostic (Android crashed before installer confirmation), physical automatic-update testing (deferred), and end-to-end automatic update delivery from the live GitHub release to a physical phone (not yet demonstrated; it needs a newer published version). The 1.4.0 functionality and security requirements are preserved unchanged by NetVoice 1.5.0 work (`ENCRYPTION_TRACKER.md`).
 
+**Effect of 1.5.0 on the updater.** The update path is unchanged: same signing key, same metadata key, same feed, versionCode 12 above 11. 1.5.0 will therefore update 1.4.0 in place and keep its settings. One difference matters for publication: a 1.4.0 phone that installs 1.5.0 before the school server runs 1.5.0 shows "Incompatible server version" and cannot talk. That is why 1.5.0 is published only after the server cutover (`DEPLOYMENT.md` §5, `RELEASE.md`). The first 1.4.0 → 1.5.0 update on a physical phone would also be the first end-to-end demonstration of delivery through the live GitHub release (UPD-13).
+
 ## Recovered-implementation defects fixed during UPD-01/UPD-12
 
 - `consumeAutoInstall` cleared the "install after download" flag while the download was still running, so Update Now never continued into installation.
