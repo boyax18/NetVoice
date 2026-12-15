@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import base64
 import getpass
+import importlib.util
 import os
 import shutil
 import sys
@@ -90,6 +91,12 @@ def tools_check(plan: list[rl.Target]) -> list[str]:
     if not trust.certificates:
         raise rl.ReleaseError("release/trust/apk-signing-certificates.txt has no fingerprint")
     notes.append(f"Trusted APK certificate(s): {', '.join(sorted(trust.certificates))}")
+    try:
+        cas = rl.comm_ca_certificates()
+        notes.append("Communication CA (compiled into the app): " +
+                     ", ".join(rl.hashlib.sha256(der).hexdigest() for der in cas))
+    except rl.ReleaseError as error:
+        notes.append(f"Communication CA: not available ({error}); release builds are refused until it exists")
     notes.append("Trusted metadata key(s): " + (", ".join(sorted(trust.metadata_keys)) or
                                                  "none yet (created from netvoice-metadata.p12 during build)"))
     return notes
@@ -144,23 +151,43 @@ def signing_self_test() -> list[str]:
         expected = rl.sha256_file(certificate)
         if expected in rl.load_trust().certificates:
             raise rl.ReleaseError("the disposable self-test certificate must never be a trusted certificate")
+        # A disposable Communication CA stands in for the production one, which may not exist yet.
+        ca_store = Path(tmp) / "disposable-comm-ca.p12"
+        comm_ca = Path(tmp) / "disposable-comm-ca.pem"
+        rl.run([str(keytool), "-genkeypair", "-keyalg", "EC", "-groupname", "secp256r1", "-alias", "commca",
+                "-dname", "CN=NetVoice self-test Communication CA (disposable)", "-validity", "1",
+                "-ext", "bc:c=ca:true,pathlen:0", "-ext", "ku:c=keyCertSign,cRLSign",
+                "-storetype", "PKCS12", "-keystore", str(ca_store), "-storepass:env", "NETVOICE_SELFTEST_STOREPASS"],
+               env=key_env)
+        rl.run([str(keytool), "-exportcert", "-rfc", "-alias", "commca", "-keystore", str(ca_store),
+                "-file", str(comm_ca), "-storepass:env", "NETVOICE_SELFTEST_STOREPASS"], env=key_env)
 
         build_env = rl.public_env()
         build_env.update({"NETVOICE_KEYSTORE_FILE": str(store), "NETVOICE_KEY_ALIAS": "selftest",
                           "NETVOICE_KEYSTORE_PASSWORD": disposable, "NETVOICE_KEY_PASSWORD": disposable})
         say("  Building the release variant with the disposable key (about 1-2 minutes)...")
         try:
-            rl.run([str(gradlew), "--no-daemon", "--console=plain", "clean", ":app:assembleRelease"],
-                   env=build_env, cwd=rl.ANDROID_DIR)
+            rl.run([str(gradlew), "--no-daemon", "--console=plain", "clean", ":app:assembleRelease",
+                    f"-Pnetvoice.commCaFile={comm_ca}"], env=build_env, cwd=rl.ANDROID_DIR)
             signing = rl.apk_signing(built)
             rl.require_signature_schemes(signing, "the self-test release APK")
             if signing.signers != [expected]:
                 raise rl.ReleaseError("the self-test release APK is not signed by exactly the disposable key")
+            if rl.compiled_comm_ca() != rl.comm_ca_field(rl.comm_ca_certificates(comm_ca)):
+                raise rl.ReleaseError("the self-test release build does not trust exactly the given Communication CA")
         finally:
             built.unlink(missing_ok=True)  # never leave a disposable-signed APK where release builds are collected
-    line = "Release signing self-test: disposable-key build verified with APK Signature Scheme v2 and v3"
+    line = ("Release signing self-test: disposable-key build verified with APK Signature Scheme v2 and v3 "
+            "and a compiled Communication CA")
     say(f"  ok  {line}")
     return [line]
+
+
+def require_server_dependencies() -> None:
+    """The server tests need the pinned communication-server packages (server/requirements.txt)."""
+    if importlib.util.find_spec("cryptography") is None:
+        raise rl.ReleaseError("the server tests need the server's pinned dependencies: run this tool with the "
+                              "virtual environment's Python (.venv\\Scripts\\python; see documentation/RELEASE.md)")
 
 
 def run_regression_tests() -> list[str]:
@@ -202,6 +229,9 @@ def build_target(target: rl.Target, trust: rl.Trust, keystore: Path, alias: str,
     if (badging["package"], badging["version_code"], badging["version_name"]) != \
             (rl.PACKAGE, str(target.version_code), target.version_name):
         raise rl.ReleaseError(f"the built APK identity {badging} does not match the plan")
+    production_ca = rl.comm_ca_certificates()
+    if rl.compiled_comm_ca() != rl.comm_ca_field(production_ca):
+        raise rl.ReleaseError("the built APK does not trust exactly the Communication CA in release/trust")
 
     target.output.mkdir(parents=True, exist_ok=True)
     for name in (rl.APK_NAME, rl.METADATA_NAME, rl.SIGNATURE_NAME, rl.SUMS_NAME, rl.NOTES_NAME, rl.REPORT_NAME):
@@ -222,6 +252,8 @@ def build_target(target: rl.Target, trust: rl.Trust, keystore: Path, alias: str,
     rl.write_sums(target.output, [rl.APK_NAME, rl.METADATA_NAME, rl.SIGNATURE_NAME, rl.NOTES_NAME])
 
     passed = rl.verify_release_dir(target.output, target.channel, target.tag, trust)
+    passed.append("the APK trusts exactly the Communication CA in release/trust/netvoice-comm-ca.pem (SHA-256 " +
+                  ", ".join(rl.hashlib.sha256(der).hexdigest() for der in production_ca) + ")")
     findings = rl.scan_for_secrets([p for p in target.output.iterdir() if p.is_file()], list(secrets.values()))
     if findings:
         raise rl.ReleaseError("secret material found in the artifacts: " + "; ".join(findings))
@@ -304,11 +336,13 @@ def main() -> int:
             say("CHECK PASSED (no passwords were requested)")
             return 0
 
-        # Fail fast without a console, then prove the signing configuration with a disposable key, all before any
-        # production password is requested.
+        # Fail fast without a console, the Communication CA or the server test dependencies, then prove the signing
+        # configuration with a disposable key, all before any production password is requested.
         if not interactive_console():
             raise rl.ReleaseError("passwords must be typed in an interactive PowerShell or Command Prompt window "
                                   "(not Git Bash/mintty, a pipe or a redirected input)")
+        rl.comm_ca_certificates()
+        require_server_dependencies()
         self_test = signing_self_test()
 
         if args.only:

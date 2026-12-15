@@ -2,6 +2,12 @@ package com.netvoice.app
 
 enum class Link { DISCONNECTED, CONNECTING, CONNECTED, RECONNECTING }
 
+/**
+ * Progress of the secure channel of the current connection attempt. [ESTABLISHED] is set only together with
+ * [Link.CONNECTED], after the TLS handshake, the server identity check and valid voice keys in `welcome`.
+ */
+enum class Secure { NONE, ESTABLISHING, ESTABLISHED }
+
 enum class Ptt { IDLE, REQUESTING, TALKING }
 
 data class User(val id: Long, val name: String, val sessionId: Long?, val speaking: Boolean)
@@ -25,6 +31,9 @@ data class SessionInfo(
 /** Immutable snapshot published to the UI on the main thread. */
 data class UiState(
     val link: Link = Link.DISCONNECTED,
+    val secure: Secure = Secure.NONE,
+    /** Negotiated TLS version of the control channel, e.g. "TLSv1.3", once [secure] is [Secure.ESTABLISHED]. */
+    val secureProtocol: String? = null,
     val host: String = "",
     val wifiAddress: String? = null,
     val username: String = "",

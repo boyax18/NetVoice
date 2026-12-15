@@ -2,7 +2,10 @@ import com.android.apksig.ApkVerifier
 import com.android.build.api.artifact.SingleArtifact
 import java.io.File
 import java.security.MessageDigest
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
 import java.util.Base64
+import java.util.Date
 
 plugins {
     id("com.android.application")
@@ -12,8 +15,8 @@ plugins {
 // Release identity. Official values live here; the release tool (release/tools/prepare_release.py) overrides them
 // only for the isolated update-test builds: -Pnetvoice.versionCode=… -Pnetvoice.versionName=… -Pnetvoice.updateChannel=test
 // ---------------------------------------------------------------------------------------------------------------
-val officialVersionCode = 11
-val officialVersionName = "1.4.0"
+val officialVersionCode = 12
+val officialVersionName = "1.5.0"
 
 val appVersionCode = providers.gradleProperty("netvoice.versionCode").map(String::toInt).getOrElse(officialVersionCode)
 val appVersionName = providers.gradleProperty("netvoice.versionName").getOrElse(officialVersionName)
@@ -59,6 +62,50 @@ val metadataKeys = trustLines("metadata-public-keys.txt").mapNotNull { line ->
         "$keyId:${parts[1]}"
     }
 }.also { if (it.isEmpty()) trustProblems += "no release-metadata public keys" }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Communication trust anchor (NetVoice 1.5.0): the public certificate of the NetVoice Communication CA, the only CA
+// the app trusts for the encrypted control channel (documentation/SECURITY_ARCHITECTURE.md). It is separate from
+// the APK and metadata signing keys and is never a private key. Release builds use release/trust/netvoice-comm-ca.pem
+// (the release tool's disposable-key self-test passes -Pnetvoice.commCaFile=… instead). Debug builds may instead
+// trust a local development CA with -Pnetvoice.devCommCa=… (server/certificates.py dev); release builds refuse it.
+// ---------------------------------------------------------------------------------------------------------------
+class CommunicationCa(val field: String, val subjects: List<String>, val problems: List<String>)
+
+fun communicationCa(file: File, label: String): CommunicationCa {
+    if (!file.isFile) return CommunicationCa("", emptyList(), listOf("$label not found: ${file.path} (owner: server/certificates.py create-ca)"))
+    val text = file.readText()
+    if ("PRIVATE KEY" in text) return CommunicationCa("", emptyList(), listOf("$label ${file.name} contains a private key; only the CA certificate belongs there"))
+    val certificates = try {
+        file.inputStream().use { input -> CertificateFactory.getInstance("X.509").generateCertificates(input).map { it as X509Certificate } }
+    } catch (e: Exception) {
+        return CommunicationCa("", emptyList(), listOf("$label ${file.name} is not a PEM X.509 certificate"))
+    }
+    val problems = buildList {
+        if (certificates.isEmpty()) add("$label ${file.name} holds no certificate")
+        for (certificate in certificates) {
+            val name = certificate.subjectX500Principal.name
+            if (certificate.basicConstraints < 0) add("$label '$name' is not a CA certificate")
+            if (certificate.notAfter.before(Date())) add("$label '$name' has expired")
+        }
+    }
+    // Re-encoded from the parsed certificates, so nothing but certificate bytes can reach the APK.
+    return CommunicationCa(certificates.joinToString(";") { Base64.getEncoder().encodeToString(it.encoded) },
+        certificates.map { it.subjectX500Principal.name }, problems)
+}
+
+val releaseCommCaFile = providers.gradleProperty("netvoice.commCaFile").map { File(it) }
+    .getOrElse(trustDir.resolve("netvoice-comm-ca.pem"))
+val releaseCommCa = communicationCa(releaseCommCaFile, "Communication CA")
+val devCommCaPath = providers.gradleProperty("netvoice.devCommCa").orNull
+val debugCommCa = devCommCaPath?.let { path ->
+    communicationCa(File(path), "Development communication CA").also {
+        require(it.problems.isEmpty()) { it.problems.joinToString("; ") }
+    }
+} ?: releaseCommCa
+val commCaProblems = releaseCommCa.problems +
+    releaseCommCa.subjects.filter { "DEVELOPMENT" in it.uppercase() }.map { "the release Communication CA '$it' is a development CA" } +
+    listOfNotNull(devCommCaPath?.let { "netvoice.devCommCa is for debug builds only; remove it for a release build" })
 
 // ---------------------------------------------------------------------------------------------------------------
 // Production APK signing: read only from the environment of the release tool's Gradle process. Nothing secret is
@@ -112,7 +159,11 @@ android {
     }
 
     buildTypes {
+        getByName("debug") {
+            buildConfigField("String", "COMM_CA_CERTIFICATES", "\"${debugCommCa.field}\"")
+        }
         getByName("release") {
+            buildConfigField("String", "COMM_CA_CERTIFICATES", "\"${releaseCommCa.field}\"")
             // Official builds are signed only with the production key (see documentation/RELEASE.md). Without the
             // signing environment the release build stops in verifyReleaseConfiguration instead of falling back.
             signingConfig = if (releaseSigningProblems.isEmpty()) signingConfigs.getByName("release") else null
@@ -133,9 +184,9 @@ val releaseSchemeProblems = android.signingConfigs.getByName("release").let { co
         if (config.enableV3Signing != true) add("release signing must enable APK Signature Scheme v3")
     }
 }
-val releaseProblems = releaseSigningProblems + trustProblems + releaseSchemeProblems
+val releaseProblems = releaseSigningProblems + trustProblems + commCaProblems + releaseSchemeProblems
 val verifyReleaseConfiguration by tasks.registering {
-    description = "Fails a release build when production signing or the update trust anchors are missing."
+    description = "Fails a release build when production signing, the update trust anchors or the Communication CA are missing."
     doLast {
         if (releaseProblems.isNotEmpty()) {
             throw GradleException("Release build refused:\n  - " + releaseProblems.joinToString("\n  - "))

@@ -1,10 +1,14 @@
 package com.netvoice.app
 
 import com.netvoice.app.protocol.Framing
+import com.netvoice.app.protocol.KeyMaterial
 import com.netvoice.app.protocol.PacketCodec
 import com.netvoice.app.protocol.PacketException
 import com.netvoice.app.protocol.Protocol
+import com.netvoice.app.protocol.ReceiveKey
+import com.netvoice.app.protocol.SendKey
 import com.netvoice.app.protocol.Validation
+import com.netvoice.app.protocol.VoiceCrypto
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -16,8 +20,9 @@ import java.io.DataInputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.math.BigInteger
 
-/** Checks the Kotlin codec against the shared vectors in protocol/test_vectors.json. */
+/** Checks the Kotlin codec and voice crypto against the shared protocol-2 vectors in protocol/test_vectors.json. */
 class ProtocolTest {
     private val vectors: JSONObject by lazy {
         var dir: File? = File("").absoluteFile
@@ -25,36 +30,86 @@ class ProtocolTest {
         requireNotNull(dir) { "protocol/test_vectors.json not found above ${File("").absolutePath}" }
         JSONObject(File(dir, "protocol/test_vectors.json").readText())
     }
+    private val aead: JSONObject get() = vectors.getJSONObject("aead")
 
     private fun hex(s: String) = ByteArray(s.length / 2) { s.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
     private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
+    private fun material() = KeyMaterial(aead.getLong("key_id"), hex(aead.getString("key_hex")), hex(aead.getString("iv_hex")))
+    private fun JSONObject.packetNumber(): Long = BigInteger(get("packet_number").toString()).toLong()
 
     @Test
-    fun validUdpVectorsDecodeAndReencodeExactly() {
-        val valid = vectors.getJSONArray("udp_valid")
-        assertEquals(4, valid.length())
-        for (i in 0 until valid.length()) {
-            val v = valid.getJSONObject(i)
-            val data = hex(v.getString("hex"))
-            val p = PacketCodec.decode(data)
-            assertEquals(v.getString("name"), v.getInt("type"), p.type)
-            assertEquals(v.getLong("client_id"), p.clientId)
-            assertEquals(v.getLong("session_id"), p.sessionId)
-            assertEquals(v.getLong("burst_id"), p.burstId)
-            assertEquals(v.getInt("sequence"), p.sequence)
-            assertEquals(v.getString("payload_hex"), p.payload.hex())
-            assertArrayEquals(data, PacketCodec.encode(p.type, p.clientId, p.sessionId, p.burstId, p.sequence, p.payload))
+    fun noncesMatchVectors() {
+        val iv = hex(aead.getString("iv_hex"))
+        val nonces = aead.getJSONArray("nonces")
+        assertEquals(6, nonces.length())
+        for (i in 0 until nonces.length()) {
+            val v = nonces.getJSONObject(i)
+            assertEquals(v.toString(), v.getString("nonce_hex"), VoiceCrypto.nonce(iv, v.packetNumber()).hex())
         }
     }
 
     @Test
-    fun invalidUdpVectorsAreRejectedWithReason() {
+    fun validVectorsOpenAndSealExactly() {
+        val valid = aead.getJSONArray("valid")
+        assertEquals(4, valid.length())
+        for (i in 0 until valid.length()) {
+            val v = valid.getJSONObject(i)
+            val name = v.getString("name")
+            val data = hex(v.getString("hex"))
+            val header = PacketCodec.decodeHeader(data)
+            assertEquals(name, v.getInt("type"), header.type)
+            assertEquals(name, 0x01020304L, header.keyId)
+            assertEquals(name, v.packetNumber(), header.packetNumber)
+
+            val inner = ByteArray(Protocol.UDP_RECV_BUFFER)
+            val length = ReceiveKey(material()).open(data, data.size, header.packetNumber, inner)
+            assertEquals(name, v.getString("inner_hex"), inner.copyOf(length).hex())
+            if (header.type == Protocol.TYPE_AUDIO) {
+                val packet = PacketCodec.decodeAudioInner(inner, length)
+                assertEquals(name, v.getLong("client_id"), packet.clientId)
+                assertEquals(name, v.getLong("session_id"), packet.sessionId)
+                assertEquals(name, v.getLong("burst_id"), packet.burstId)
+                assertEquals(name, v.getInt("sequence"), packet.sequence)
+                for (s in 0 until Protocol.FRAME_SAMPLES) { // payload rule: sample[i] = i*100 - 16000, little-endian
+                    val sample = (packet.payload[2 * s].toInt() and 0xFF) or (packet.payload[2 * s + 1].toInt() shl 8)
+                    assertEquals(name, s * 100 - 16000, sample.toShort().toInt())
+                }
+            }
+
+            // Sealing the same inner plaintext at the same packet number reproduces the datagram byte for byte.
+            val key = SendKey(material()).apply { nextPacketNumber = header.packetNumber }
+            val out = ByteArray(Protocol.datagramSize(header.type))
+            val sealed = key.seal(header.type, inner, length, out)
+            assertEquals(name, data.size, sealed)
+            assertArrayEquals(name, data, out)
+        }
+    }
+
+    @Test
+    fun unauthenticVectorsFailAuthentication() {
+        val unauthentic = aead.getJSONArray("unauthentic")
+        assertEquals(5, unauthentic.length())
+        for (i in 0 until unauthentic.length()) {
+            val v = unauthentic.getJSONObject(i)
+            val data = hex(v.getString("hex"))
+            val header = PacketCodec.decodeHeader(data) // the layout is valid; only the AEAD check fails
+            try {
+                ReceiveKey(material()).open(data, data.size, header.packetNumber, ByteArray(Protocol.UDP_RECV_BUFFER))
+                fail("${v.getString("name")} accepted")
+            } catch (e: PacketException) {
+                assertEquals(v.getString("name"), "auth_failed", e.reason)
+            }
+        }
+    }
+
+    @Test
+    fun invalidLayoutVectorsAreRejectedWithReason() {
         val invalid = vectors.getJSONArray("udp_invalid")
         assertEquals(8, invalid.length())
         for (i in 0 until invalid.length()) {
             val v = invalid.getJSONObject(i)
             try {
-                PacketCodec.decode(hex(v.getString("hex")))
+                PacketCodec.decodeHeader(hex(v.getString("hex")))
                 fail("${v.getString("name")} accepted")
             } catch (e: PacketException) {
                 assertEquals(v.getString("name"), v.getString("reason"), e.reason)
@@ -63,10 +118,27 @@ class ProtocolTest {
     }
 
     @Test
+    fun datagramSizesMatchVectors() {
+        val sizes = vectors.getJSONObject("sizes")
+        assertEquals(sizes.getInt("register"), Protocol.datagramSize(Protocol.TYPE_REGISTER))
+        assertEquals(sizes.getInt("register_ack"), Protocol.datagramSize(Protocol.TYPE_REGISTER_ACK))
+        assertEquals(sizes.getInt("audio"), Protocol.datagramSize(Protocol.TYPE_AUDIO))
+        assertEquals(sizes.getInt("header"), Protocol.HEADER_SIZE)
+        assertEquals(sizes.getInt("tag"), Protocol.TAG_SIZE)
+        assertEquals(-1, Protocol.datagramSize(9))
+    }
+
+    @Test
     fun decodeHonoursDatagramLength() {
-        val packet = PacketCodec.encode(3, 1, 2, 3, 4, ByteArray(640) { it.toByte() })
-        val buffer = packet + ByteArray(100) // receive buffer larger than datagram
-        assertEquals(4, PacketCodec.decode(buffer, packet.size).sequence)
+        val data = hex(aead.getJSONArray("valid").getJSONObject(2).getString("hex"))
+        val buffer = data + ByteArray(100) // receive buffer larger than the datagram
+        assertEquals(7L, PacketCodec.decodeHeader(buffer, data.size).packetNumber)
+        try {
+            PacketCodec.decodeHeader(buffer, data.size + 1)
+            fail("trailing byte accepted")
+        } catch (e: PacketException) {
+            assertEquals("bad_length", e.reason)
+        }
     }
 
     @Test
@@ -108,8 +180,10 @@ class ProtocolTest {
     }
 
     @Test
-    fun defaultControlPortMatchesServer() {
-        // server/netvoice/protocol.py TCP_PORT; the UDP port is learned from welcome.udp_port.
+    fun protocolVersionAndControlPortMatchServer() {
+        // server/netvoice/protocol.py PROTOCOL_VERSION, UDP_VERSION and TCP_PORT; the UDP port comes from welcome.udp_port.
+        assertEquals(2, Protocol.VERSION)
+        assertEquals(2, Protocol.UDP_VERSION)
         assertEquals(6000, Protocol.TCP_PORT)
     }
 

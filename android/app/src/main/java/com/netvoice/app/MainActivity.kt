@@ -104,6 +104,7 @@ class MainActivity : Activity() {
     private lateinit var connectButton: Button
     private lateinit var cancelReconnect: Button
     private lateinit var wifiText: TextView
+    private lateinit var connectStatus: TextView
     private lateinit var connectError: TextView
 
     // Selection screen
@@ -333,6 +334,11 @@ class MainActivity : Activity() {
         form.addView(connectListening.margins(top = 12))
         root.addView(form)
 
+        connectStatus = label("", 15f, Palette.AMBER).apply {
+            visibility = View.GONE
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        root.addView(connectStatus.margins(top = 16))
         connectError = label("", 15f, Palette.RED).apply { visibility = View.GONE }
         root.addView(connectError.margins(top = 16))
         wifiText = label("", 14f, Palette.MUTED)
@@ -340,7 +346,8 @@ class MainActivity : Activity() {
         root.addView(
             label(
                 "Works without internet or mobile data. The phone and the NetVoice server must be on the same " +
-                    "local network (or routed local networks). NetVoice is not encrypted; use it on trusted networks.",
+                    "local network (or routed local networks). The connection to the server is encrypted and the " +
+                    "server's identity is checked. The server itself can hear all voice: this is not end-to-end encryption.",
                 13f, Palette.MUTED,
             ).margins(top = 12),
         )
@@ -781,6 +788,14 @@ class MainActivity : Activity() {
             reconnecting -> "Connect now"
             else -> "Connect"
         }
+        val progress = when {
+            state.secure == Secure.ESTABLISHING && (connecting || reconnecting) -> "Establishing secure connection…"
+            connecting -> "Connecting…"
+            reconnecting -> "Reconnecting…"
+            else -> null
+        }
+        connectStatus.text = progress.orEmpty()
+        connectStatus.visibility = if (progress == null) View.GONE else View.VISIBLE
         connectButton.alpha = if (connecting) 0.6f else 1f
         cancelReconnect.visibility = if (reconnecting) View.VISIBLE else View.GONE
         val message = state.error ?: state.notice
@@ -790,12 +805,17 @@ class MainActivity : Activity() {
         wifiText.setTextColor(if (state.wifiAddress == null) Palette.AMBER else Palette.MUTED)
     }
 
+    /** The secure indicator appears only in [Link.CONNECTED], which is reached only after every TLS check passed. */
     private fun statusLine(state: UiState): Pair<String, Int> = when (state.link) {
-        Link.CONNECTED -> "● Connected" to Palette.GREEN
+        Link.CONNECTED -> (if (state.secure == Secure.ESTABLISHED) "● Secure connection established" else "Connecting…") to
+            if (state.secure == Secure.ESTABLISHED) Palette.GREEN else Palette.AMBER
         Link.RECONNECTING -> (state.error ?: "Reconnecting…") to Palette.AMBER
-        Link.CONNECTING -> "Connecting…" to Palette.AMBER
+        Link.CONNECTING -> (if (state.secure == Secure.ESTABLISHING) "Establishing secure connection…" else "Connecting…") to
+            Palette.AMBER
         Link.DISCONNECTED -> "Disconnected" to Palette.RED
     }
+
+    private fun tlsLabel(state: UiState): String = state.secureProtocol?.replace("TLSv", "TLS ") ?: "TLS"
 
     private fun renderNotice(view: TextView, text: String?) {
         view.text = text.orEmpty()
@@ -806,7 +826,7 @@ class MainActivity : Activity() {
         if (state.voiceDelayed) "Control is connected. No voice reply on UDP port ${state.voicePort}." else null
 
     private fun renderLobby(state: UiState) {
-        lobbyIdentity.text = "${state.username} · server ${state.host}"
+        lobbyIdentity.text = "${state.username} · server ${state.host} · ${tlsLabel(state)}"
         val (status, color) = statusLine(state)
         lobbyStatus.text = status
         lobbyStatus.setTextColor(color)
@@ -944,7 +964,7 @@ class MainActivity : Activity() {
         pttButton.contentDescription = "Push to talk, ${text.replace('\n', ' ').lowercase()}. Press and hold to speak."
 
         voiceText.text = buildString {
-            append(if (state.voiceReady) "Voice link ready" else "Voice link connecting…")
+            append(if (state.voiceReady) "Encrypted voice link ready" else "Voice link connecting…")
             if (state.floorScope == "global") append(" · one speaker at a time on this server")
             append(" · max ${state.maxTalkMs / 1000} s per turn")
         }

@@ -173,6 +173,42 @@ def load_trust(trust_dir: Path = TRUST_DIR) -> Trust:
     return trust
 
 
+# ------------------------------------------------------------------------------------ communication trust anchor
+COMM_CA_NAME = "netvoice-comm-ca.pem"
+RELEASE_BUILD_CONFIG = ANDROID_DIR / "app" / "build" / "generated" / "source" / "buildConfig" / "release" / "com" / \
+    "netvoice" / "app" / "BuildConfig.java"
+_PEM_CERTIFICATE = re.compile(rb"-----BEGIN CERTIFICATE-----(.+?)-----END CERTIFICATE-----", re.S)
+
+
+def comm_ca_certificates(path: Path = TRUST_DIR / COMM_CA_NAME) -> list[bytes]:
+    """DER bytes of the NetVoice Communication CA certificate(s) that official 1.5.0+ builds trust (public data)."""
+    if not path.is_file():
+        raise ReleaseError(f"{path.name} is missing from release/trust: the owner creates the Communication CA once "
+                           "with server/certificates.py create-ca (documentation/DEPLOYMENT.md)")
+    data = path.read_bytes()
+    if any(marker in data for marker in PRIVATE_KEY_MARKERS):
+        raise ReleaseError(f"{path.name} contains a private key; only the CA certificate belongs in release/trust")
+    blocks = _PEM_CERTIFICATE.findall(data)
+    if not blocks:
+        raise ReleaseError(f"{path.name} holds no PEM certificate")
+    return [base64.b64decode(b"".join(block.split()), validate=True) for block in blocks]
+
+
+def comm_ca_field(certificates: list[bytes]) -> str:
+    """The BuildConfig.COMM_CA_CERTIFICATES value the Gradle build derives from these certificates."""
+    return ";".join(base64.b64encode(der).decode("ascii") for der in certificates)
+
+
+def compiled_comm_ca(build_config: Path = RELEASE_BUILD_CONFIG) -> str:
+    """The Communication CA field compiled into the last release build."""
+    if not build_config.is_file():
+        raise ReleaseError("the release build left no generated BuildConfig.java to check")
+    match = re.search(r'COMM_CA_CERTIFICATES\s*=\s*"([^"]*)"', build_config.read_text(encoding="utf-8"))
+    if match is None:
+        raise ReleaseError("the release BuildConfig has no COMM_CA_CERTIFICATES field")
+    return match.group(1)
+
+
 def write_metadata_trust(spki_b64: str, trust_dir: Path = TRUST_DIR) -> str:
     spki = base64.b64decode(spki_b64, validate=True)
     if not is_p256_spki(spki):

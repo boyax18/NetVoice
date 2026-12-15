@@ -80,10 +80,11 @@ internal class PttForeground {
 internal data class ListeningStatus(val connection: String, val session: String, val muted: Boolean) {
     companion object {
         fun from(state: UiState): ListeningStatus {
-            val connection = when (state.link) {
-                Link.DISCONNECTED, Link.CONNECTING -> "Connecting"
-                Link.CONNECTED -> "Connected"
-                Link.RECONNECTING -> "Reconnecting"
+            val connection = when {
+                state.link == Link.CONNECTED && state.secure == Secure.ESTABLISHED -> "Secure connection established"
+                state.link != Link.CONNECTED && state.secure == Secure.ESTABLISHING -> "Establishing secure connection"
+                state.link == Link.RECONNECTING -> "Reconnecting"
+                else -> "Connecting"
             }
             val session = state.session?.let {
                 if (it.isDirect) "Private · ${it.name}" else it.name

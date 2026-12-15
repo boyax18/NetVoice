@@ -182,6 +182,46 @@ class TrustFileTest(unittest.TestCase):
         self.assertEqual([], rl.scan_for_secrets([p for p in rl.TRUST_DIR.iterdir() if p.is_file()]))
 
 
+class CommunicationCaTest(unittest.TestCase):
+    """The Communication CA (NetVoice 1.5.0) compiled into release builds: public certificate data only."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="netvoice-comm-ca-test-"))
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        # Any public certificate exercises the parsing; the release certificate is one.
+        self.pem = (rl.TRUST_DIR / "netvoice-release-certificate.pem").read_bytes()
+
+    def test_certificates_round_trip_into_the_build_config_field(self):
+        path = self.dir / rl.COMM_CA_NAME
+        path.write_bytes(self.pem + b"\n" + self.pem)
+        ders = rl.comm_ca_certificates(path)
+        self.assertEqual(2, len(ders))
+        self.assertEqual(PRODUCTION_CERT, rl.hashlib.sha256(ders[0]).hexdigest())
+        field = rl.comm_ca_field(ders)
+        self.assertEqual([base64.b64encode(ders[0]).decode()] * 2, field.split(";"))
+        build_config = self.dir / "BuildConfig.java"
+        build_config.write_text(f'public final class BuildConfig {{\n  public static final String COMM_CA_CERTIFICATES = "{field}";\n}}\n')
+        self.assertEqual(field, rl.compiled_comm_ca(build_config))
+
+    def test_missing_private_or_empty_files_are_refused(self):
+        with self.assertRaisesRegex(rl.ReleaseError, "create-ca"):
+            rl.comm_ca_certificates(self.dir / "absent.pem")
+        leaked = self.dir / "leaked.pem"
+        leaked.write_bytes(self.pem + b"-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n")
+        with self.assertRaisesRegex(rl.ReleaseError, "private key"):
+            rl.comm_ca_certificates(leaked)
+        empty = self.dir / "empty.pem"
+        empty.write_text("no certificate here")
+        with self.assertRaisesRegex(rl.ReleaseError, "no PEM certificate"):
+            rl.comm_ca_certificates(empty)
+        build_config = self.dir / "BuildConfig.java"
+        build_config.write_text("public final class BuildConfig {}")
+        with self.assertRaisesRegex(rl.ReleaseError, "COMM_CA_CERTIFICATES"):
+            rl.compiled_comm_ca(build_config)
+        with self.assertRaisesRegex(rl.ReleaseError, "BuildConfig"):
+            rl.compiled_comm_ca(self.dir / "absent.java")
+
+
 class SecretScanTest(unittest.TestCase):
     def test_passwords_private_keys_and_keystores_are_found(self):
         with tempfile.TemporaryDirectory() as tmp:

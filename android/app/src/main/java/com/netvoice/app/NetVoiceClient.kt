@@ -14,8 +14,15 @@ import com.netvoice.app.audio.AudioCapture
 import com.netvoice.app.audio.AudioPlayer
 import com.netvoice.app.audio.JitterBuffer
 import com.netvoice.app.audio.PlaybackSession
+import com.netvoice.app.net.CommunicationTrust
 import com.netvoice.app.net.ControlConnection
+import com.netvoice.app.net.HandshakeInterruptedException
+import com.netvoice.app.net.IdentityProblem
 import com.netvoice.app.net.NetworkHelper
+import com.netvoice.app.net.SecureChannel
+import com.netvoice.app.net.SecureChannelException
+import com.netvoice.app.net.SecureFailure
+import com.netvoice.app.net.SecureSession
 import com.netvoice.app.net.VoiceSocket
 import com.netvoice.app.net.WifiAddress
 import com.netvoice.app.net.WifiLink
@@ -23,9 +30,11 @@ import com.netvoice.app.net.WifiSelection
 import com.netvoice.app.net.numericIpv4
 import com.netvoice.app.protocol.Protocol
 import com.netvoice.app.protocol.Validation
+import com.netvoice.app.protocol.VoiceKeys
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.EOFException
+import java.io.IOException
 import java.net.Inet4Address
 import java.net.ConnectException
 import java.net.NoRouteToHostException
@@ -56,6 +65,9 @@ class NetVoiceClient private constructor(private val context: Context) {
     var latest = initial
         private set
     private val pttForeground = PttForeground()
+
+    // Trusts only the NetVoice Communication CA compiled into this build (protocol/README.md §2.1).
+    private val secureChannel by lazy { SecureChannel(CommunicationTrust.compiled) }
 
     // Controller thread only
     private var state = initial
@@ -317,9 +329,13 @@ class NetVoiceClient private constructor(private val context: Context) {
         val gen = ++generation
         fatalError = null
         byeReason = null
-        val conn = ControlConnection(host, Protocol.TCP_PORT, selected.network, object : ControlConnection.Listener {
-            override fun onConnected(connection: ControlConnection) {
-                handler.post { if (gen == generation) onTcpConnected() }
+        val conn = ControlConnection(host, Protocol.TCP_PORT, selected.network, secureChannel, object : ControlConnection.Listener {
+            override fun onSecuring(connection: ControlConnection) {
+                handler.post { if (gen == generation) update { copy(secure = Secure.ESTABLISHING) } }
+            }
+
+            override fun onConnected(connection: ControlConnection, session: SecureSession) {
+                handler.post { if (gen == generation) onSecureConnected(session) }
             }
 
             override fun onMessage(connection: ControlConnection, message: JSONObject) {
@@ -333,18 +349,24 @@ class NetVoiceClient private constructor(private val context: Context) {
         connectionWifi = selected
         connection = conn
         val address = wifiAddress()
-        update { copy(link = if (established) Link.RECONNECTING else Link.CONNECTING, wifiAddress = address) }
+        update {
+            copy(link = if (established) Link.RECONNECTING else Link.CONNECTING, secure = Secure.NONE,
+                secureProtocol = null, wifiAddress = address)
+        }
         Log.i(TAG, "connecting to ${state.host}:${Protocol.TCP_PORT} on Wi-Fi ${selected.network}")
         conn.start()
     }
 
-    private fun onTcpConnected() {
+    /** TLS is up and the server's identity verified: only now are the username and resume token sent. */
+    private fun onSecureConnected(session: SecureSession) {
         lastReceivedAt = SystemClock.elapsedRealtime()
+        Log.i(TAG, "secure channel ${session.protocol} ${session.cipherSuite}")
+        update { copy(secureProtocol = session.protocol) }
         val hello = JSONObject()
             .put("type", "hello")
             .put("protocol", Protocol.VERSION)
             .put("username", state.username)
-            .put("client", "android/${BuildConfigInfo.VERSION}")
+            .put("client", "android/${BuildConfig.VERSION_NAME}")
         sessionToken?.let { hello.put("resume_token", it) }
         send(hello)
         scheduleHeartbeat(generation)
@@ -380,6 +402,11 @@ class NetVoiceClient private constructor(private val context: Context) {
 
     private fun onConnectionLost(error: Throwable?, detail: String = describe(error)) {
         if (error != null) Log.d(TAG, "connection lost", error)
+        // A failed server identity check or an unencrypted server stops the retries (spec §6). Other TLS failures
+        // are retried like network errors, always with the same full TLS handshake and certificate check.
+        if (error is SecureChannelException && error.failure != SecureFailure.ENCRYPTION && fatalError == null) {
+            fatalError = detail
+        }
         val wasEstablished = established
         closeConnection(sendBye = false)
         val fatal = fatalError
@@ -409,7 +436,7 @@ class NetVoiceClient private constructor(private val context: Context) {
                 Log.i(TAG, "connection lost ($why); reconnect attempt $attempt in $delay ms")
                 update {
                     copy(link = Link.RECONNECTING, reconnectAttempt = attempt,
-                        error = "$why Retrying (attempt $attempt)… You can enter the latest server IP below.")
+                        error = "Connection lost. $why Retrying (attempt $attempt)… You can enter the latest server IP below.")
                 }
                 handler.removeCallbacks(reconnectRunnable)
                 handler.postDelayed(reconnectRunnable, delay)
@@ -452,7 +479,7 @@ class NetVoiceClient private constructor(private val context: Context) {
         state = state.copy(
             users = emptyList(), groups = emptyList(), session = null, ptt = Ptt.IDLE,
             voiceReady = false, voiceDelayed = false, selfId = null, invitation = null, notice = null,
-            connectionGeneration = 0,
+            connectionGeneration = 0, secure = Secure.NONE, secureProtocol = null,
         )
     }
 
@@ -477,6 +504,7 @@ class NetVoiceClient private constructor(private val context: Context) {
             "talk_revoked" -> onRevoked(message.getLong("burst_id"))
             "invite", "invite_waiting" -> onInvite(message)
             "invite_closed" -> onInviteClosed(message)
+            "voice_keys" -> onVoiceKeys(message)
             "error" -> onServerError(message)
             "bye" -> byeReason = message.optString("reason")
             "pong" -> Unit
@@ -487,15 +515,27 @@ class NetVoiceClient private constructor(private val context: Context) {
         val conn = connection ?: return
         val selected = connectionWifi ?: return
         val gen = generation
+        if (m.optInt("protocol", -1) != Protocol.VERSION) {
+            fatalError = incompatibleText()
+            onConnectionLost(null)
+            return
+        }
+        val keys = try {
+            VoiceKeys.parse(m.optJSONObject("voice"))
+        } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "welcome without valid voice keys: ${e.message}")
+            fatalError = "Encryption establishment failed: the server at ${state.host} sent no valid voice keys."
+            onConnectionLost(null)
+            return
+        }
         val id = m.getLong("client_id")
         synchronized(receiveLock) { selfId = id }
         sessionToken = m.getString("session_token")
         established = true
         reconnectAttempt = 0
-        val token = hexToBytes(m.getString("udp_token"))
         val udpPort = m.getInt("udp_port")
         try {
-            voice = VoiceSocket(conn.host, udpPort, id, token, selected.network, onFailure = { error ->
+            voice = VoiceSocket(conn.host, udpPort, id, keys, selected.network, onFailure = { error ->
                 handler.post { if (gen == generation) onVoiceFailure(error, udpPort) }
             }) { packet ->
                 synchronized(receiveLock) {
@@ -511,10 +551,10 @@ class NetVoiceClient private constructor(private val context: Context) {
             return
         }
         if (!state.muted) player.start()
-        Log.i(TAG, "welcome: client_id=$id floor=${m.optString("floor_scope")}")
+        Log.i(TAG, "welcome: client_id=$id floor=${m.optString("floor_scope")} voice epoch ${keys.epoch}")
         update {
             copy(
-                link = Link.CONNECTED, selfId = id, username = m.getString("username"), error = null,
+                link = Link.CONNECTED, secure = Secure.ESTABLISHED, selfId = id, username = m.getString("username"), error = null,
                 floorScope = m.optString("floor_scope", "session"), maxTalkMs = m.optLong("max_talk_ms", 60000),
                 reconnectAttempt = 0,
                 voicePort = udpPort, connectionGeneration = gen,
@@ -527,6 +567,24 @@ class NetVoiceClient private constructor(private val context: Context) {
     private fun onVoiceFailure(error: Exception, port: Int) {
         Log.w(TAG, "UDP socket failed", error)
         onConnectionLost(error, "The Wi-Fi voice connection on UDP port $port failed.")
+    }
+
+    /** Key update (spec §4.4): install the next epoch's keys, then confirm with `voice_keys_ack`. */
+    private fun onVoiceKeys(m: JSONObject) {
+        val v = voice ?: return
+        val keys = try {
+            VoiceKeys.parse(m.optJSONObject("voice"))
+        } catch (e: IllegalArgumentException) {
+            null
+        }
+        if (keys == null || !v.installKeys(keys)) {
+            // A fresh connection gets fresh keys; the current ones are never reused past their limit.
+            Log.w(TAG, "invalid voice key update; reconnecting")
+            onConnectionLost(IOException("invalid voice key update"), "The server sent an invalid voice key update.")
+            return
+        }
+        Log.i(TAG, "voice keys updated to epoch ${keys.epoch}")
+        send(JSONObject().put("type", "voice_keys_ack").put("epoch", keys.epoch))
     }
 
     private fun onRoster(m: JSONObject) {
@@ -595,7 +653,7 @@ class NetVoiceClient private constructor(private val context: Context) {
         val text = when (code) {
             "username_taken" -> "The username \"${state.username}\" is already in use."
             "invalid_username" -> "Usernames are 1–24 letters, digits, spaces, '.', '_' or '-'."
-            "unsupported_protocol" -> "This app version does not match the server version."
+            "unsupported_protocol" -> incompatibleText()
             "server_full" -> "The server is full."
             "unknown_user" -> "That user is no longer connected."
             "peer_busy" -> sentence(m.optString("message", "That user is busy"))
@@ -747,6 +805,7 @@ class NetVoiceClient private constructor(private val context: Context) {
     private fun logDiagnostics() {
         val v = voice ?: return
         val line = "udp sent=${v.sent.get()} recv=${v.received.get()} rejected=${v.rejected.get()} " +
+            "auth_failed=${v.authFailed.get()} replay=${v.replayed.get()} epoch=${v.epoch} " +
             "registered=${v.isRegistered()} jitter[${jitter.stats}]"
         if (line != lastDiag) {
             lastDiag = line
@@ -770,6 +829,13 @@ class NetVoiceClient private constructor(private val context: Context) {
         val blocked = "EPERM" in message || "EACCES" in message || "Permission denied" in message
         return when {
             error == null || error is EOFException -> "The server closed the connection."
+            error is SecureChannelException -> when (error.failure) {
+                SecureFailure.IDENTITY -> identityText(error.identity, host)
+                SecureFailure.INCOMPATIBLE -> incompatibleText()
+                SecureFailure.ENCRYPTION -> "Encryption establishment failed with $host: no secure TLS connection " +
+                    "could be agreed with this server. Your username was not sent."
+            }
+            error is HandshakeInterruptedException -> "The connection to $host was interrupted during the secure handshake."
             blocked -> "Local network access was denied. Check NetVoice's local network permission."
             message == "heartbeat timeout" -> "The NetVoice server stopped responding at $host."
             error is SocketTimeoutException -> "No response from $host on TCP port ${Protocol.TCP_PORT}. " +
@@ -781,6 +847,23 @@ class NetVoiceClient private constructor(private val context: Context) {
             else -> "Could not reach $host over Wi-Fi. Check the server's current IP and Wi-Fi connection."
         }
     }
+
+    private fun identityText(problem: IdentityProblem?, host: String): String {
+        val why = when (problem) {
+            IdentityProblem.NO_TRUST_ANCHOR -> "this NetVoice build has no trusted server certificate authority"
+            IdentityProblem.WRONG_ADDRESS -> "its certificate is not issued for the address $host"
+            IdentityProblem.EXPIRED -> "its certificate has expired"
+            IdentityProblem.NOT_YET_VALID -> "its certificate is not valid yet (check this phone's date and time)"
+            IdentityProblem.NOT_A_SERVER_CERTIFICATE -> "its certificate is not a NetVoice server certificate"
+            IdentityProblem.UNTRUSTED, null -> "it is not a trusted NetVoice server"
+        }
+        return "Server identity verification failed: $why. Your username was not sent. " +
+            "Check the server IP address or ask the NetVoice administrator."
+    }
+
+    private fun incompatibleText(): String =
+        "Incompatible server version: the server at ${state.host} does not use the encrypted protocol of NetVoice " +
+            "${BuildConfig.VERSION_NAME}. The server must be updated to NetVoice 1.5.0 or later."
 
     companion object {
         private const val TAG = "NetVoice"
@@ -807,12 +890,3 @@ private fun sentence(text: String): String = if (text.endsWith(".")) text else "
 private fun JSONArray.objects(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }
 
 private fun JSONObject.optLongOrNull(name: String): Long? = if (!has(name) || isNull(name)) null else getLong(name)
-
-private fun hexToBytes(hex: String): ByteArray = ByteArray(hex.length / 2) {
-    ((Character.digit(hex[it * 2], 16) shl 4) or Character.digit(hex[it * 2 + 1], 16)).toByte()
-}
-
-/** Version string without depending on generated BuildConfig. */
-internal object BuildConfigInfo {
-    const val VERSION = "1.3.0"
-}
