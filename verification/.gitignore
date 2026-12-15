@@ -1,0 +1,7 @@
+# Verification artefacts that must never be committed: packet captures, TLS key logs, raw logs.
+captures/*.pcapng
+captures/*.tls-keys.txt
+captures/*.log
+results/**/*.log
+results/**/certs-negative/
+captures/*.json

@@ -1,0 +1,28 @@
+commit 80343ef (80343ef5bb2e7dc142abffcf70d6752f594cd307)
+Android: gradlew.bat --offline --no-daemon -Pnetvoice.devCommCa=<verifier dev CA> :app:testDebugUnitTest :app:assembleDebug :app:lintDebug -> BUILD SUCCESSFUL
+lint: 0 errors, 40 warnings
+  com.netvoice.app.AudioPlayerTest 2 0 0 0
+  com.netvoice.app.InvitationsTest 4 0 0 0
+  com.netvoice.app.JitterBufferTest 10 0 0 0
+  com.netvoice.app.ListeningLifecycleTest 7 0 0 0
+  com.netvoice.app.ProtocolTest 12 0 0 0
+  com.netvoice.app.SecureChannelTest 14 0 0 0
+  com.netvoice.app.VoiceCryptoTest 10 0 0 0
+  com.netvoice.app.WifiSelectionTest 4 0 0 0
+  com.netvoice.app.update.ActiveVoiceSessionProtectionTest 3 0 0 0
+  com.netvoice.app.update.ApkDownloaderTest 7 0 0 0
+  com.netvoice.app.update.ApkVerifierTest 8 0 0 0
+  com.netvoice.app.update.BackgroundListeningCompatibilityTest 2 0 0 0
+  com.netvoice.app.update.ReleaseToolFixtureTest 2 0 0 0
+  com.netvoice.app.update.TrustAndSignatureTest 7 0 0 0
+  com.netvoice.app.update.UpdateCheckerTest 8 0 0 0
+  com.netvoice.app.update.UpdateConcurrencyTest 1 0 0 0
+  com.netvoice.app.update.UpdateHttpTest 7 0 0 0
+  com.netvoice.app.update.UpdateNotificationPolicyTest 5 0 0 0
+  com.netvoice.app.update.UpdateSchedulerTest 2 0 0 0
+  com.netvoice.app.update.UpdateStateTest 5 0 0 0
+  com.netvoice.app.update.UrlPolicyTest 4 0 0 0
+  com.netvoice.app.update.VersionMetadataTest 8 0 0 0
+JVM TOTAL tests=132 skipped=0 failures=0 errors=0
+server: python -B -m unittest discover -s server/tests -> Ran 140 tests in 18.783s OK
+release tools: python -B -m unittest discover -s release/tools/tests -> Ran 44 tests in 63.528s OK

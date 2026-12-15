@@ -1,0 +1,387 @@
+{
+  "display_filter": "tcp.port == 6000 or udp.port == 6001",
+  "tshark": "TShark (Wireshark) 4.6.8 (v4.6.8-0-ge677bf052328).",
+  "before_protocol1_v1.4.0": {
+    "sha256": "aa9eaeca9076899a6cf4d02b15e40ff243399219f7756c0c8ddd7c9c768ab806",
+    "sizes": {
+      "frames": 682,
+      "bytes_on_wire": 322351,
+      "tcp_payload_bytes": 32855,
+      "udp_payload_bytes": 264240,
+      "udp_datagrams": 410,
+      "udp_sizes": {
+        "20": 5,
+        "28": 5,
+        "660": 400
+      }
+    },
+    "exposure": {
+      "json_markers": {
+        "\"type\":": 125,
+        "\"hello\"": 5,
+        "\"welcome\"": 5,
+        "\"username\":": 10,
+        "\"session_token\":": 5,
+        "\"udp_token\":": 5,
+        "\"resume_token\":": 0,
+        "\"roster\"": 57,
+        "\"talk_granted\"": 2,
+        "\"invite\"": 2,
+        "\"voice\":": 0,
+        "\"key\":": 0
+      },
+      "usernames_quoted": {
+        "Ana": 68,
+        "Ben": 73,
+        "Cara": 50,
+        "Dan": 53,
+        "Eve": 35,
+        "Kira": 0,
+        "Lumo": 0,
+        "Mira": 0
+      },
+      "usernames_anywhere": {
+        "Ana": 68,
+        "Ben": 73,
+        "Cara": 50,
+        "Dan": 59,
+        "Eve": 41,
+        "Kira": 0,
+        "Lumo": 0,
+        "Mira": 0
+      }
+    },
+    "readable_control_messages": {
+      "hello": 5,
+      "join": 4,
+      "ping": 7,
+      "bye": 5,
+      "welcome": 5,
+      "roster": 57,
+      "session": 23,
+      "pong": 7,
+      "talk_request": 2,
+      "talk_release": 2,
+      "talk_granted": 2,
+      "call_accept": 1,
+      "invite": 2,
+      "invite_closed": 2,
+      "call": 1
+    },
+    "messages_carrying_tokens": 5,
+    "audio_datagrams": 400,
+    "audio_with_440hz_tone_in_clear": 400,
+    "audio_headers_readable": {
+      "speakers": [
+        3,
+        5
+      ],
+      "sessions": [
+        1,
+        1000
+      ],
+      "bursts": [
+        1,
+        2
+      ]
+    }
+  },
+  "after_protocol2_official_scenario": {
+    "sha256": "361d0a9021fec56e7e7d963405d531ac3da49bf59bb727d5e3bdee4566843cba",
+    "sizes": {
+      "frames": 710,
+      "bytes_on_wire": 343713,
+      "tcp_payload_bytes": 42465,
+      "udp_payload_bytes": 274760,
+      "udp_datagrams": 410,
+      "udp_sizes": {
+        "32": 5,
+        "40": 5,
+        "686": 400
+      }
+    },
+    "exposure": {
+      "json_markers": {
+        "\"type\":": 0,
+        "\"hello\"": 0,
+        "\"welcome\"": 0,
+        "\"username\":": 0,
+        "\"session_token\":": 0,
+        "\"udp_token\":": 0,
+        "\"resume_token\":": 0,
+        "\"roster\"": 0,
+        "\"talk_granted\"": 0,
+        "\"invite\"": 0,
+        "\"voice\":": 0,
+        "\"key\":": 0
+      },
+      "usernames_quoted": {
+        "Ana": 0,
+        "Ben": 0,
+        "Cara": 0,
+        "Dan": 0,
+        "Eve": 0,
+        "Kira": 0,
+        "Lumo": 0,
+        "Mira": 0
+      },
+      "usernames_anywhere": {
+        "Ana": 0,
+        "Ben": 0,
+        "Cara": 0,
+        "Dan": 0,
+        "Eve": 0,
+        "Kira": 0,
+        "Lumo": 0,
+        "Mira": 0
+      }
+    },
+    "client_streams_first_byte": {
+      "16": 5
+    },
+    "json_frames_parsable_without_keys": 0,
+    "tls": [
+      {
+        "stream": 2,
+        "version": "TLS 1.3",
+        "cipher_suite": "0x1302",
+        "certificate_visible_in_clear": false
+      },
+      {
+        "stream": 3,
+        "version": "TLS 1.3",
+        "cipher_suite": "0x1302",
+        "certificate_visible_in_clear": false
+      },
+      {
+        "stream": 4,
+        "version": "TLS 1.3",
+        "cipher_suite": "0x1302",
+        "certificate_visible_in_clear": false
+      },
+      {
+        "stream": 5,
+        "version": "TLS 1.3",
+        "cipher_suite": "0x1302",
+        "certificate_visible_in_clear": false
+      },
+      {
+        "stream": 6,
+        "version": "TLS 1.3",
+        "cipher_suite": "0x1302",
+        "certificate_visible_in_clear": false
+      }
+    ],
+    "udp_versions": {
+      "2": 410
+    },
+    "udp_types": {
+      "1": 5,
+      "2": 5,
+      "3": 400
+    },
+    "audio_datagrams": 400,
+    "audio_with_440hz_tone_at_pcm_position": 0,
+    "max_tone_ratio_at_pcm_position": 0.0378,
+    "distinct_key_ids": {
+      "up": 5,
+      "down": 5
+    },
+    "nonce_pairs": 410,
+    "nonce_pairs_repeated": 0
+  },
+  "after_protocol2_keylog_run": {
+    "sha256": "7addfaf7b11188202c00f36ba01d4c13bc87dcb6212243064f62e2229135897a",
+    "sizes": {
+      "frames": 223,
+      "bytes_on_wire": 93768,
+      "tcp_payload_bytes": 16316,
+      "udp_payload_bytes": 68816,
+      "udp_datagrams": 106,
+      "udp_sizes": {
+        "32": 3,
+        "40": 3,
+        "686": 100
+      }
+    },
+    "exposure": {
+      "json_markers": {
+        "\"type\":": 0,
+        "\"hello\"": 0,
+        "\"welcome\"": 0,
+        "\"username\":": 0,
+        "\"session_token\":": 0,
+        "\"udp_token\":": 0,
+        "\"resume_token\":": 0,
+        "\"roster\"": 0,
+        "\"talk_granted\"": 0,
+        "\"invite\"": 0,
+        "\"voice\":": 0,
+        "\"key\":": 0
+      },
+      "usernames_quoted": {
+        "Ana": 0,
+        "Ben": 0,
+        "Cara": 0,
+        "Dan": 0,
+        "Eve": 0,
+        "Kira": 0,
+        "Lumo": 0,
+        "Mira": 0
+      },
+      "usernames_anywhere": {
+        "Ana": 0,
+        "Ben": 0,
+        "Cara": 0,
+        "Dan": 0,
+        "Eve": 0,
+        "Kira": 0,
+        "Lumo": 0,
+        "Mira": 0
+      }
+    },
+    "client_streams_first_byte": {
+      "16": 3
+    },
+    "json_frames_parsable_without_keys": 0,
+    "tls": [
+      {
+        "stream": 1,
+        "version": "TLS 1.3",
+        "cipher_suite": "0x1302",
+        "certificate_visible_in_clear": false
+      },
+      {
+        "stream": 2,
+        "version": "TLS 1.3",
+        "cipher_suite": "0x1302",
+        "certificate_visible_in_clear": false
+      },
+      {
+        "stream": 3,
+        "version": "TLS 1.2",
+        "cipher_suite": "0xc02c",
+        "certificate_visible_in_clear": true
+      }
+    ],
+    "udp_versions": {
+      "2": 106
+    },
+    "udp_types": {
+      "1": 3,
+      "2": 3,
+      "3": 100
+    },
+    "audio_datagrams": 100,
+    "audio_with_440hz_tone_at_pcm_position": 0,
+    "max_tone_ratio_at_pcm_position": 0.0231,
+    "distinct_key_ids": {
+      "up": 3,
+      "down": 3
+    },
+    "nonce_pairs": 106,
+    "nonce_pairs_repeated": 0
+  },
+  "keylog_decryption": {
+    "sha256": "7addfaf7b11188202c00f36ba01d4c13bc87dcb6212243064f62e2229135897a",
+    "keylog_sha256": "4e398809bb3b10774ea186dd9fbb4b7d8caa7f5f94a169620d2bb8bdcc756ad9",
+    "tls": [
+      {
+        "stream": 1,
+        "version": "TLS 1.3",
+        "cipher_suite": "0x1302",
+        "certificate_visible_in_clear": false
+      },
+      {
+        "stream": 2,
+        "version": "TLS 1.3",
+        "cipher_suite": "0x1302",
+        "certificate_visible_in_clear": false
+      },
+      {
+        "stream": 3,
+        "version": "TLS 1.2",
+        "cipher_suite": "0xc02c",
+        "certificate_visible_in_clear": true
+      }
+    ],
+    "exposure_without_keys": {
+      "json_markers": {
+        "\"type\":": 0,
+        "\"hello\"": 0,
+        "\"welcome\"": 0,
+        "\"username\":": 0,
+        "\"session_token\":": 0,
+        "\"udp_token\":": 0,
+        "\"resume_token\":": 0,
+        "\"roster\"": 0,
+        "\"talk_granted\"": 0,
+        "\"invite\"": 0,
+        "\"voice\":": 0,
+        "\"key\":": 0
+      },
+      "usernames_quoted": {
+        "Ana": 0,
+        "Ben": 0,
+        "Cara": 0,
+        "Dan": 0,
+        "Eve": 0,
+        "Kira": 0,
+        "Lumo": 0,
+        "Mira": 0
+      },
+      "usernames_anywhere": {
+        "Ana": 0,
+        "Ben": 0,
+        "Cara": 0,
+        "Dan": 0,
+        "Eve": 0,
+        "Kira": 0,
+        "Lumo": 0,
+        "Mira": 0
+      }
+    },
+    "decrypted_tls_bytes_without_keylog": 0,
+    "hellos_recovered_with_keylog": [
+      "Kira",
+      "Lumo",
+      "Mira"
+    ],
+    "welcomes_recovered_with_keylog": [
+      "Kira",
+      "Lumo",
+      "Mira"
+    ],
+    "voice_keys_recovered": {
+      "up_key_ids": 3,
+      "down_key_ids": 3,
+      "cipher": [
+        "AES-256-GCM"
+      ]
+    },
+    "udp_opened_with_recovered_keys": {
+      "down:Kira:ACK": 1,
+      "down:Lumo:ACK": 1,
+      "down:Lumo:AUDIO": 50,
+      "down:Mira:ACK": 1,
+      "up:Kira:AUDIO": 50,
+      "up:Kira:REGISTER": 1,
+      "up:Lumo:REGISTER": 1,
+      "up:Mira:REGISTER": 1
+    },
+    "udp_not_opened": 0,
+    "audio_frames_recovered": {
+      "up:Kira": 50,
+      "down:Lumo": 50
+    },
+    "audio_frames_equal_to_sent_tone": {
+      "up:Kira": 50,
+      "down:Lumo": 50
+    },
+    "negative_controls": {
+      "kira_uplink_audio_tested": 50,
+      "opened_with_wrong_key (Lumo downlink)": 0,
+      "opened_after_flipping_one_ciphertext_bit": 0
+    }
+  }
+}

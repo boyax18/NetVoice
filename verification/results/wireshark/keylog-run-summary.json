@@ -1,0 +1,25 @@
+{
+  "server_dir": "C:\\Users\\ronal\\AppData\\Local\\Temp\\claude\\s\\167286474567\\scratchpad\\verify\\wt-02352b9\\server",
+  "clients": {
+    "Kira": [
+      "TLSv1.3",
+      "TLS_AES_256_GCM_SHA384"
+    ],
+    "Lumo": [
+      "TLSv1.3",
+      "TLS_AES_256_GCM_SHA384"
+    ],
+    "Mira": [
+      "TLSv1.2",
+      "ECDHE-ECDSA-AES256-GCM-SHA384"
+    ]
+  },
+  "tone": {
+    "freq_hz": 440,
+    "frames": 50,
+    "amplitude": 8000,
+    "burst_id": 1
+  },
+  "lumo_received_frames": 50,
+  "lumo_received_exact_tone": true
+}

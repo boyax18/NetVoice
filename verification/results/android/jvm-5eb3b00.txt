@@ -1,0 +1,26 @@
+commit 5eb3b00 (git rev-parse: 5eb3b0034ef5541a63579ab80b0a66924e6101d4)
+command: gradlew.bat --offline --no-daemon -Pnetvoice.devCommCa=<verifier dev CA> :app:testDebugUnitTest :app:assembleDebug
+result: BUILD SUCCESSFUL; tests/skipped/failures/errors per suite:
+  com.netvoice.app.AudioPlayerTest 2 0 0 0
+  com.netvoice.app.InvitationsTest 4 0 0 0
+  com.netvoice.app.JitterBufferTest 10 0 0 0
+  com.netvoice.app.ListeningLifecycleTest 7 0 0 0
+  com.netvoice.app.ProtocolTest 11 0 0 0
+  com.netvoice.app.SecureChannelTest 11 0 0 0
+  com.netvoice.app.VoiceCryptoTest 10 0 0 0
+  com.netvoice.app.WifiSelectionTest 4 0 0 0
+  com.netvoice.app.update.ActiveVoiceSessionProtectionTest 3 0 0 0
+  com.netvoice.app.update.ApkDownloaderTest 7 0 0 0
+  com.netvoice.app.update.ApkVerifierTest 8 0 0 0
+  com.netvoice.app.update.BackgroundListeningCompatibilityTest 2 0 0 0
+  com.netvoice.app.update.ReleaseToolFixtureTest 2 0 0 0
+  com.netvoice.app.update.TrustAndSignatureTest 7 0 0 0
+  com.netvoice.app.update.UpdateCheckerTest 8 0 0 0
+  com.netvoice.app.update.UpdateConcurrencyTest 1 0 0 0
+  com.netvoice.app.update.UpdateHttpTest 7 0 0 0
+  com.netvoice.app.update.UpdateNotificationPolicyTest 5 0 0 0
+  com.netvoice.app.update.UpdateSchedulerTest 2 0 0 0
+  com.netvoice.app.update.UpdateStateTest 5 0 0 0
+  com.netvoice.app.update.UrlPolicyTest 4 0 0 0
+  com.netvoice.app.update.VersionMetadataTest 8 0 0 0
+TOTAL tests=128 skipped=0 failures=0 errors=0
