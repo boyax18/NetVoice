@@ -101,6 +101,27 @@ The preliminary run with the Play Store image reached confirmation and then paus
 
 **[emulator]** As a separate production artifact smoke check, `adb -s emulator-5580 install release/update-test/1.4.0-test.1/netvoice.apk`, then `adb -s emulator-5580 install -r` with the test-2 and stable APKs, each reported success. `dumpsys package com.netvoice.app` confirmed versionCodes 9 → 10 → 11 and final versionName 1.4.0. This exercised Android package replacement through ADB with the actual production-signed files.
 
+### Hosted emulator setup correction (2026-12-15)
+
+**[agent]** Retrieved the complete logs with `gh run view 49490348408 --repo boyax18/NetVoice --log` and `gh run view --job 152355223976 --repo boyax18/NetVoice --log`. The [run](https://github.com/boyax18/NetVoice/actions/runs/49490348408) at `557c92c` passed the server, release-tool, production-artifact, Android build and signing checks. The [emulator job](https://github.com/boyax18/NetVoice/actions/runs/49490348408/job/152355223976) downloaded the emulator and AOSP system image. Preparation reported success after ABI selection without showing an AVD registration. At launch, `adb` was missing from `PATH` and the emulator could not find `NetVoice_CI.ini`. The old polling loop hid the failed ADB probes and ran for 300 seconds after the emulator exited. The original run did not reach a usable-KVM check or the signed HTTPS test.
+
+The job now checks the SDK's `adb` executable for installation and PATH visibility in separate steps. It shares one `ANDROID_AVD_HOME`, verifies KVM, and checks the AVD descriptor, configuration and emulator listing. It verifies the system and vendor images at the path selected by the AVD. The boot loop reports startup exits with the emulator log. The guest gets 3 GiB of RAM for the installer test, and fixture failures print guest diagnostics. The emulator job still runs the signed HTTPS fixture, and the other jobs enforce the release signing guards.
+
+| Check | Observed result |
+|---|---|
+| `actionlint -no-color` and `bash -n` on the three emulator steps | Passed |
+| Emulator workflow shell checks with simulated command outputs on Ubuntu WSL | Eight cases passed. A simulated emulator exit surfaced its status and error in about two seconds. The successful branch read a suffixed system image path from the AVD and invoked the signed HTTPS test command with `emulator-5580` |
+| `emulator -accel-check` on Ubuntu WSL | Emulator 37.3.10 returned 0 with KVM access and 11 without access, using WSL's existing device permissions |
+| Real emulator workflow SDK and AVD steps on Ubuntu WSL | SDK Manager installed the requested packages. ADB 37.0.3 resolved from the SDK directory in a separate Bash step. `avdmanager` registered `NetVoice_CI.ini` in the shared `ANDROID_AVD_HOME`, the emulator listed `NetVoice_CI`, and its configured system and vendor images were present |
+| Workflow boot step with a deliberately missing AVD on Ubuntu WSL | The real emulator reported `Unknown AVD name`; the step printed the startup log and returned failure within two seconds |
+| Real emulator workflow boot with the configured AVD on Ubuntu WSL | AOSP Android 17 booted with KVM in 41 seconds. The step reached `python release/tools/emulator_update.py --serial emulator-5580` |
+| First Linux signed HTTPS fixture run with the device profile's 1.5 GiB of RAM | Built both disposable APKs and verified update detection, TLS download, signature and tamper rejection. The guest UI automation command exited with status 137 at installer confirmation |
+| Linux retry with the workflow's 3 GiB guest | The AVD booted in 33 seconds and the same signed checks passed. Android reported `INSTRUMENTATION_ABORTED: System has crashed` before installer confirmation. The guest crash cause remains unconfirmed |
+| Native Windows AOSP emulator with 3 GiB, `python release/tools/emulator_update.py --serial emulator-5582 --openssl "C:/Program Files/Git/usr/bin/openssl.exe"` | The full signed HTTPS fixture passed. Android required confirmation, upgraded versionCode 9 to 10, and kept the test username and server address |
+| `python release/tools/prepare_release.py verify release --channel stable --tag v1.4.0` (Build Tools 37.0.0) | The existing production APK, APK Signature Scheme v2/v3, single trusted signer, signed metadata and checksums verified |
+
+The corrected GitHub-hosted run requires the owner to push the new commit.
+
 ## Background Listening and connection requests (2026-12-10)
 
 **Phase 1 [auto, simulated clients]**. `python -B -m unittest discover -s server/tests` from the repository root with the installed CPython passed **91 tests**. The suite covered immediate and consent-based starts, pending conversation continuity, waiting for active speech, deadline and cancellation cleanup, conflicting and reciprocal requests, both floor modes, repeated restoration, and old-session UDP isolation. The real-socket scenario held a private burst open across acceptance and verified that the new participant received audio only from the new session. Physical results for this extension are pending.
