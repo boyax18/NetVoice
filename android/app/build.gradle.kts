@@ -84,6 +84,7 @@ android {
         targetSdk = 37
         versionCode = appVersionCode
         versionName = appVersionName
+        testInstrumentationRunner = "com.netvoice.app.update.EmulatorUpdateInstrumentation"
         buildConfigField("String", "UPDATE_CHANNEL", "\"$updateChannel\"")
         buildConfigField("String", "UPDATE_METADATA_KEYS", "\"${metadataKeys.joinToString(";")}\"")
         buildConfigField("String", "UPDATE_APK_CERTIFICATES", "\"${apkCertificates.joinToString(";")}\"")

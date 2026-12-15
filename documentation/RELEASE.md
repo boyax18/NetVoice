@@ -1,9 +1,8 @@
 # Releasing NetVoice (owner procedure)
 
-Official releases are **prepared locally and published manually by the owner**. No workflow in this repository
-signs, tags, uploads or publishes an application release. GitHub Actions only run tests (`ci.yml`), deploy the
-website when the owner starts it (`pages.yml`), and re-verify a release the owner already published
-(`release-validation.yml`, read-only).
+Official releases are **prepared locally and published manually by the owner**. CI uses disposable signing
+keys for tests and reads the committed production assets for verification. `pages.yml` deploys the website
+when the owner starts it. `release-validation.yml` checks public assets after the owner publishes them.
 
 | Item | Value |
 | --- | --- |
@@ -85,12 +84,18 @@ SHA-256 `8547943a080b52c77b51edfb3ecd350517bd597266ac4d0d84fdf583e461e123`, and 
 `release\update-test\`. All three were re-verified independently (`TEST_REPORT.md`). Keep the `update-test` folder
 until UPD-13 is done: it is not in Git, and rebuilding the test builds needs the passwords again.
 
-Then commit the public trust files and the stable artifacts (Claude Code does this when asked):
+The public trust files and stable artifacts were committed on 2026-12-15:
 `release/trust/metadata-public-keys.txt`, `release/trust/netvoice-metadata-public-key.pem`, `release/netvoice.apk`,
 `release/version.json`, `release/version.json.sig`, `release/SHA256SUMS.txt`, `release/RELEASE_NOTES.md`,
 `release/release-report.txt`. `.gitattributes` keeps these byte-exact on Windows checkouts.
 
 ## 2. Physical update test with an isolated prerelease (UPD-13)
+
+The owner deferred physical verification for 1.4.0. The checklist is retained in `UPDATER_TRACKER.md`.
+The CI emulator job uses a private loopback HTTPS feed shaped like GitHub's release endpoint. It checks signed
+update detection, downloads, tamper rejection, Android's installer confirmation and an in-place update with
+saved settings. It uses a fresh Android 17 emulator, disposable keys and debug builds. It leaves the real
+GitHub endpoint, startup and WorkManager timing, mobile data, LAN and voice behavior for separate verification.
 
 The test builds use the `test` channel, which reads only the `update-test` prerelease. Stable phones never see it,
 and GitHub never serves a prerelease at `/releases/latest`.
@@ -121,7 +126,7 @@ and GitHub never serves a prerelease at `/releases/latest`.
 
 1. GitHub → repository **Settings → Pages → Build and deployment → Source: GitHub Actions**.
 2. **Actions → Deploy download website → Run workflow** (branch `main`).
-3. Open https://boyax18.github.io/NetVoice/ and scan `release/qr/netvoice-qr.png` with a phone. Before a stable
+3. Open https://boyax18.github.io/NetVoice/. The PNG and SVG QR files resolve to that address. Before a stable
    release exists the page says that no stable release has been published yet; afterwards it shows the latest
    stable version, its notes and the download button.
 
@@ -134,9 +139,15 @@ automatically.
 ```powershell
 git log --oneline origin/main..main          # review what will be pushed
 git push origin main
+```
+
+Wait for **CI** on the pushed commit, including **Android emulator updater and installer**. Run the local
+artifact check before creating or pushing the stable tag. Tag the same commit that passed CI.
+
+```powershell
+python release\tools\prepare_release.py verify release --channel stable --tag v1.4.0
 git tag -a v1.4.0 -m "NetVoice 1.4.0" main
 git push origin v1.4.0
-python release\tools\prepare_release.py verify release --channel stable --tag v1.4.0
 gh release create v1.4.0 --repo boyax18/NetVoice --verify-tag --draft --title "NetVoice 1.4.0" `
   --notes-file release\RELEASE_NOTES.md `
   release\netvoice.apk release\version.json release\version.json.sig release\SHA256SUMS.txt release\RELEASE_NOTES.md
@@ -148,12 +159,13 @@ Review the draft on GitHub (five assets, exact names), then publish it:
 gh release edit v1.4.0 --repo boyax18/NetVoice --draft=false --latest
 ```
 
-After publishing:
+After publishing the release and deploying Pages, run **Validate published release** with `tag=v1.4.0`,
+`channel=stable`, and **Also verify the public download site and its QR files** enabled. The job checks that
+GitHub's `latest` endpoint selects `v1.4.0`, downloads the five public assets through the permanent links,
+verifies the APK and signed metadata, and compares the website and QR bytes to the repository copies.
 
-- Actions → **Validate published release** → tag `v1.4.0`, channel `stable` (downloads the assets and verifies
-  signature, checksums, signer, package and version; also checks that `/releases/latest` is `v1.4.0`).
-- `curl.exe -sIL https://github.com/boyax18/NetVoice/releases/latest/download/netvoice.apk` ends in `200`.
-- The website shows 1.4.0; the QR code opens it; a 1.4.0 phone reports "NetVoice is up to date".
+Open the Pages URL and confirm that the browser displays 1.4.0, its release notes and the APK link. Decode the
+deployed QR and confirm that it opens the same Pages URL. Record the live results in `TEST_REPORT.md`.
 
 Never replace single assets of a published release. A changed APK needs a new version (higher versionCode),
 new metadata and a new signature.

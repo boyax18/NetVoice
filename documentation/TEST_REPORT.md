@@ -4,7 +4,7 @@ Evidence labels: **[auto]** automated/simulated clients, **[1-phone]** one physi
 
 ## NetVoice 1.4.0 application updates and distribution (2026-12-15)
 
-All results below are **[auto]** or agent checks on the development laptop (Windows 11, Python 3.13.7, Android Studio JBR 25.0.4.1, Gradle 9.3.1, AGP 9.1.1, build-tools 36.0.0). **No physical device was used**: `adb devices -l` listed none. No production-signed artifact exists yet, because building one needs the owner's keystore passwords. Task status is in `UPDATER_TRACKER.md`.
+This baseline predates production signing and the first hosted CI run. It records automated checks on Windows 11, Python 3.13.7, Android Studio JBR 25.0.4.1, Gradle 9.3.1, AGP 9.1.1 and Build Tools 36.0.0. `adb devices -l` listed no devices. Later subsections record production signing and release verification. Task status is in `UPDATER_TRACKER.md`.
 
 | Check | Command (from the repository root unless noted) | Observed result |
 |---|---|---|
@@ -77,6 +77,29 @@ The corrected production build was then run by the owner (next subsection). The 
 | Secret scan | `releaselib.scan_for_secrets` over 134 files (all tracked, the 6 new stable files, both test folders); token and password-assignment patterns | No key, keystore, password or token. Only the two known hits (the scanner's marker constant and a dummy test string) |
 
 **Report note.** The committed `release\release-report.txt` says "working tree had uncommitted changes". The only changes were the stable files the run had just written into `release\`, which Git tracks. The test reports, written to the ignored `update-test` folder one and two minutes earlier, record a clean tree at the same commit `6fbcba3`. The generated report is kept unedited. `git_state` now ignores a run's own output files, covered by a new test (39 release-tool tests OK).
+
+### Hosted CI failure and release preparation recheck (2026-12-15)
+
+**[owner]** Reported 231 automated tests passing and pushed the existing commits. **[agent]** Confirmed that `main` on GitHub was `2a95215` and read [CI run 49484049937](https://github.com/boyax18/NetVoice/actions/runs/49484049937). Its server tests, Android JVM/debug build and unsigned release guard passed. Two release-tool cases and the disposable signing self-test failed after APK verification. Build Tools 37.0.0 reported `V3.0 Signer:` and the old parser expected `Signer #1`. The old parser reproduced the failure against the original stable APK. The new parser hashes the certificate emitted by `--print-certs-pem` and checks the reported signer count. Verification still requires one trusted signer and APK Signature Scheme v2 and v3.
+
+| Check | Command or fixture | Observed result |
+|---|---|---|
+| Hosted CI logs | `gh run view 49484049937 --repo boyax18/NetVoice --log-failed` | Both jobs failed in the Python signer check. The hosted run predates these corrections |
+| Communication server | `python -m unittest discover -s server/tests -q` | **91 passed** |
+| Release tools, QR and website | `python -m unittest discover -s release/tools/tests -v` with `NETVOICE_BUILD_TOOLS_VERSION=37.0.0`; repeated with local Build Tools 36.0.0 | **40 passed** on each version, including real v2+v3 APKs and rejection of v2-only and v3-only APKs |
+| Android JVM / debug / lint | `gradlew.bat --no-daemon --console=plain :app:testDebugUnitTest :app:assembleDebug :app:lintDebug` in an isolated copy | **101 passed**, 0 failed or skipped. Debug APK built. Lint reported 0 errors and 42 warnings |
+| Disposable Gradle release signing | `python release/tools/prepare_release.py check --plan release/plans/1.4.0.json --skip-keystores --signing-selftest` with Build Tools 37.0.0 | **Passed** with v2 and v3 and one disposable signer. No production passwords requested |
+| Unsigned release guard | `gradlew.bat --no-daemon --console=plain :app:assembleRelease` outside the release tool | Correctly refused the build because the signing password was unavailable |
+| Production artifacts | `python release/tools/prepare_release.py verify release --channel stable --tag v1.4.0` and `verify` on each test folder with `--channel test --tag update-test` with Build Tools 37.0.0. Separately `openssl dgst -sha256 -verify release/trust/netvoice-metadata-public-key.pem -signature <decoded signature> <version.json>` | **3/3 passed.** Checksums, ECDSA metadata, APK SHA-256, v2 and v3, trusted signer, package, version and compiled public anchors matched. Stable SHA-256 `8547943a080b52c77b51edfb3ecd350517bd597266ac4d0d84fdf583e461e123`. All five stable asset files remain byte-identical to `2a95215` |
+| Workflow syntax | `actionlint -no-color` (1.7.12) | All three workflows passed static validation |
+| Website JavaScript and QR | Node `vm` with simulated GitHub API responses, zxing-cpp 3.2.2 on both PNGs and rasterized SVGs | All six cases passed (stable, missing release, prerelease, draft, missing APK, rate limiting). All four QR copies decoded to `https://boyax18.github.io/NetVoice/` |
+| Public state | `gh api repos/boyax18/NetVoice/pages`, `gh api repos/boyax18/NetVoice/releases/latest`, and HTTPS GETs for the Pages URL and permanent APK link | **404** for each. Corrected hosted CI and live download, signature and QR destination verification await the owner's push and publication |
+
+**[emulator]** `python release/tools/emulator_update.py --serial emulator-5580 --openssl "C:/Program Files/Git/usr/bin/openssl.exe"` passed locally on a fresh Android 17 (API 37) AOSP x86_64 image with Build Tools 37.0.0. The shared update checker followed the fixture's GitHub-style redirects, detected versionCode 10 over 9 and returned up to date when asked about 10. The test rejected modified metadata, rejected a modified APK and cleaned up the partial file, then streamed a valid APK over TLS and verified its package signer and version. Android had versionCode 9 installed when the confirmation appeared. After accepting the system confirmation, ADB reported versionCode 10 and both the saved username and server address were preserved. Android terminated the instrumentation process during self-replacement. `am instrument` printed `Process crashed`, and the host command returned success after independently checking the installed version and retained settings.
+
+The preliminary run with the Play Store image reached confirmation and then paused at a Google Play Protect scan prompt for the disposable APK. The passing run and CI configuration use the stock AOSP image. The emulator checks use a loopback feed with disposable keys. Public GitHub update delivery, startup and WorkManager timing, and physical-phone checks remain outside this result.
+
+**[emulator]** As a separate production artifact smoke check, `adb -s emulator-5580 install release/update-test/1.4.0-test.1/netvoice.apk`, then `adb -s emulator-5580 install -r` with the test-2 and stable APKs, each reported success. `dumpsys package com.netvoice.app` confirmed versionCodes 9 → 10 → 11 and final versionName 1.4.0. This exercised Android package replacement through ADB with the actual production-signed files.
 
 ## Background Listening and connection requests (2026-12-10)
 

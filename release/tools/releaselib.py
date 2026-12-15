@@ -371,7 +371,16 @@ def find_build_tools() -> Path:
                 sdk = line.split("=", 1)[1].replace("\\:", ":").replace("\\\\", "\\")
     if not sdk:
         raise ReleaseError("Android SDK not found: set ANDROID_HOME")
-    versions = sorted((p for p in (Path(sdk) / "build-tools").glob("*") if (p / _executable("apksigner")).is_file()),
+    tools_dir = Path(sdk) / "build-tools"
+    requested = os.environ.get("NETVOICE_BUILD_TOOLS_VERSION")
+    if requested:
+        if not re.fullmatch(r"\d+\.\d+\.\d+", requested):
+            raise ReleaseError("NETVOICE_BUILD_TOOLS_VERSION must be a numeric SDK revision (e.g. 37.0.0)")
+        tools = tools_dir / requested
+        if not all((tools / _executable(name)).is_file() for name in ("apksigner", "aapt2")):
+            raise ReleaseError(f"Android build-tools {requested} with apksigner and aapt2 not found")
+        return tools
+    versions = sorted((p for p in tools_dir.glob("*") if (p / _executable("apksigner")).is_file()),
                       key=lambda p: [int(x) if x.isdigit() else 0 for x in re.split(r"[.-]", p.name)])
     if not versions:
         raise ReleaseError("Android build-tools with apksigner not found")
@@ -426,14 +435,24 @@ REQUIRED_SCHEMES = ("v2", "v3")
 
 def parse_apksigner(output: str) -> ApkSigning:
     schemes = {m.group(1): m.group(2) == "true" for m in re.finditer(r"Verified using (v[\d.]+) scheme[^:]*: (true|false)", output)}
-    signers = [m.group(1).lower() for m in re.finditer(r"Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]{64})", output)]
+    # Build Tools 37 labels signers by scheme instead of numbering them. Hash the verified certificate bytes.
+    counts = re.findall(r"^Number of signers: (\d+)$", output, re.MULTILINE)
+    certificates = re.findall(r"^-----BEGIN CERTIFICATE-----\n([A-Za-z0-9+/=\n]+)\n-----END CERTIFICATE-----$",
+                              output, re.MULTILINE)
+    if counts != [str(len(certificates))] or not certificates:
+        raise ReleaseError("apksigner did not report one PEM certificate for each signer")
+    try:
+        signers = [hashlib.sha256(base64.b64decode("".join(pem.splitlines()), validate=True)).hexdigest()
+                   for pem in certificates]
+    except ValueError as exc:
+        raise ReleaseError("apksigner reported an invalid PEM certificate") from exc
     return ApkSigning(schemes, signers)
 
 
 def apk_signing(apk: Path, min_sdk: int | None = None) -> ApkSigning:
     """Runs `apksigner verify`; min_sdk is only for test archives without a compiled AndroidManifest.xml."""
     extra = ["--min-sdk-version", str(min_sdk)] if min_sdk else []
-    out = run([str(find_build_tools() / _executable("apksigner")), "verify", "--verbose", "--print-certs", *extra, str(apk)],
+    out = run([str(find_build_tools() / _executable("apksigner")), "verify", "--verbose", "--print-certs-pem", *extra, str(apk)],
               env=public_env())
     return parse_apksigner(out)
 

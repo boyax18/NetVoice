@@ -362,7 +362,8 @@ def platform_jar() -> Path | None:
 
 
 # apksigner output recorded from the production-signed 1.4.0-test.1 build of 2026-12-15 (signed by Gradle before
-# v3 was enabled explicitly). It verified, but with v2 only.
+# v3 was enabled explicitly). Append the same public certificate as emitted by --print-certs-pem.
+PRODUCTION_PEM = (rl.TRUST_DIR / "netvoice-release-certificate.pem").read_text(encoding="ascii").strip() + "\n"
 APKSIGNER_V2_ONLY = """Verifies
 Verified using v1 scheme (JAR signing): false
 Verified using v2 scheme (APK Signature Scheme v2): true
@@ -373,7 +374,7 @@ Number of signers: 1
 Signer #1 certificate SHA-256 digest: c7f55711e3a1f34d2bf98b12bae987bb668279f414e00b214614b07711cb903c
 Signer #1 key algorithm: RSA
 Signer #1 key size (bits): 3072
-"""
+""" + PRODUCTION_PEM
 
 
 class SignatureSchemeRequirementTest(unittest.TestCase):
@@ -395,6 +396,17 @@ class SignatureSchemeRequirementTest(unittest.TestCase):
         self.assertIn("v2", str(caught.exception))
         with self.assertRaises(rl.ReleaseError):
             rl.require_signature_schemes(rl.parse_apksigner("Verifies\n"))  # no scheme reported at all
+
+    def test_build_tools_37_signer_label_and_pem_count(self):
+        both = APKSIGNER_V2_ONLY.replace("Scheme v3): false", "Scheme v3): true")
+        current = both.replace("Signer #1 ", "V3.0 Signer: ")
+        signing = rl.parse_apksigner(current)
+        self.assertEqual([PRODUCTION_CERT], signing.signers)
+        rl.require_signature_schemes(signing)
+        with self.assertRaisesRegex(rl.ReleaseError, "one PEM certificate for each signer"):
+            rl.parse_apksigner(current.replace(PRODUCTION_PEM, ""))
+        with self.assertRaisesRegex(rl.ReleaseError, "one PEM certificate for each signer"):
+            rl.parse_apksigner(current + PRODUCTION_PEM)
 
 
 @unittest.skipUnless(java_available() and platform_jar(), "JDK, Android build-tools or an Android platform not available")
