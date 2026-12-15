@@ -1,0 +1,23 @@
+NetVoice release preparation report — NetVoice 1.4.0
+Prepared (UTC): 2026-12-15T06:46:32Z
+Source commit: 6fbcba338581fffb2f95da61e651cc7734c9929f (working tree had uncommitted changes)
+Channel: stable    Tag: v1.4.0
+Version: 1.4.0 (versionCode 11)
+APK: netvoice.apk  2281866 bytes  SHA-256 8547943a080b52c77b51edfb3ecd350517bd597266ac4d0d84fdf583e461e123
+Version-specific download: https://github.com/boyax18/NetVoice/releases/download/v1.4.0/netvoice.apk
+
+Checks passed:
+  - Release signing self-test: disposable-key build verified with APK Signature Scheme v2 and v3
+  - Python server tests passed
+  - Release tool tests passed
+  - Android JVM unit tests passed
+  - SHA256SUMS.txt matches netvoice.apk, version.json, version.json.sig, RELEASE_NOTES.md
+  - version.json.sig verifies with trusted metadata key d1e4547f39862eef085a81d56639281cf7eff3c9d8594ba6a0cbeb9a35aa8b0c
+  - version.json satisfies the app's metadata rules for the stable channel
+  - netvoice.apk size 2281866 and SHA-256 8547943a080b52c77b51edfb3ecd350517bd597266ac4d0d84fdf583e461e123 match version.json
+  - apksigner: v2+v3 verified, single signer c7f55711e3a1f34d2bf98b12bae987bb668279f414e00b214614b07711cb903c
+  - aapt2: com.netvoice.app 1.4.0 (11), minSdk 26, targetSdk 37
+  - no keystore, private key or private-key block in the artifacts
+  - no signing password appears in any artifact or inside the APK
+
+Not performed here: physical installation and update on a phone (see documentation/RELEASE.md).
