@@ -42,9 +42,11 @@ pip downloads from PyPI, so this step needs internet once. For a host without in
 
 ```bash
 python3 -m pip download --require-hashes -r server/requirements.txt -d wheels --only-binary=:all: \
-    --platform manylinux_2_28_x86_64 --python-version 3.13
+    --platform manylinux_2_28_x86_64 --platform manylinux_2_17_x86_64 --python-version 3.13 --implementation cp
 python3 -m pip install --no-index --find-links wheels --require-hashes -r server/requirements.txt
 ```
+
+Both `--platform` values are needed: the pinned `cffi` wheel is tagged `manylinux_2_17`, `cryptography` `manylinux_2_28` (a single tag finds no `cffi`; found in the 2026-12-16 rehearsal). The same `wheels` folder serves the offline container build (section 8).
 
 ## 3. Certificates
 
@@ -117,7 +119,7 @@ Any failure ends with exit code 1 and "Nothing was sent". `server identity verif
 
 ### Existing Linux Docker deployment
 
-The repository has no container definition; the school administrator owns the container configuration, and other containers on the host must not be touched. NetVoice 1.5.0 needs only NetVoice-specific changes to its own container:
+Use the deployment tool of section 8: it changes only the NetVoice container and keeps its port mappings. Other containers on the host must not be touched. For reference, NetVoice 1.5.0 needs only these NetVoice-specific changes to its own container:
 
 1. **Base image:** a Python 3.11+ image whose OpenSSL is supported (section "What you need"). Record `python3 -c "import ssl; print(ssl.OPENSSL_VERSION)"` from inside the container.
 2. **Dependency:** install `server/requirements.txt` with `--require-hashes` when the image is built, so the running container needs no internet.
@@ -141,12 +143,12 @@ There is no mixed mode: the server and the apps change in one approved maintenan
 
 1. The owner creates the Communication CA (section 3), commits `release/trust/netvoice-comm-ca.pem`, and builds and signs 1.5.0 locally without publishing it (`RELEASE.md`).
 2. The school administrator generates the server key and certificate request on the server host; the owner issues the certificate for 192.168.3.32.
-3. Prepare the 1.5.0 server (files or image with the dependency) next to the running deployment, and keep the running 1.3.0 files or image as the backup.
+3. Prepare the 1.5.0 server next to the running deployment: on a Docker host, `netvoice_deploy.py request`, `preflight` and `build` (section 8.3), which change no container. The running 1.3.0 container is kept as the backup during the upgrade.
 4. Rehearse locally first: the same steps on a laptop or WSL2 with a rehearsal certificate, a 1.5.0 phone or emulator, and a 1.4.0 phone that must show the version message.
 
 **Maintenance window** (authorized by the owner and the school administrator):
 
-5. Announce the interruption. Stop only the NetVoice container or process and start 1.5.0 with the certificate. The interruption lasts from stop to start (expected: a few minutes). All phones disconnect; 1.4.0 phones show "This app version does not match the server version."
+5. Announce the interruption. On a Docker host run `netvoice_deploy.py upgrade` (section 8.4), which stops only the NetVoice container and starts 1.5.0 with the certificate; elsewhere stop only the NetVoice process and start 1.5.0. Measured in the local rehearsal: 13–15 s from a 1.3.0 container, plus the readiness check. All phones disconnect; 1.4.0 phones show "This app version does not match the server version."
 6. Verify: the startup lines (version, TLS certificate for 192.168.3.32, expiry), the readiness check above with the production CA, and a 1.5.0 phone (installed from the locally built, production-signed APK) that connects, shows "Secure connection established", talks and listens.
 7. Only then does the owner publish 1.5.0 (`RELEASE.md`). 1.4.0 users update when they have internet (about a minute); until then they see the version message.
 
@@ -205,3 +207,122 @@ The server keeps its working state in memory. To roll back on an authorized host
 - Server statistics are logged every 30 s (`--stats-interval`), including accepted and forwarded audio and rejected packets by reason (for example authentication failures and replays). Keys and session tokens are never logged.
 - Phone diagnostics: `adb logcat -s NetVoice:I NetVoiceUdp:W NetVoiceCapture:I` shows connection events and voice counters, including `auth_failed`, `replay` and the key epoch.
 - Wireshark/TShark: display filter `tcp.port == 6000 or udp.port == 6001`, on locally controlled networks only. Wireshark registers TCP 6000 as the X11 port; use Decode As › TCP port 6000 › TLS to see the TLS handshake and encrypted records. UDP 6001 datagrams show only the 16-byte header (magic `4e56`, version 2, type, key id, packet number) in clear; the rest is AES-GCM ciphertext and tag (`protocol/README.md`).
+
+## 8. Production deployment on a Docker host (`server/deploy/netvoice_deploy.py`)
+
+**Authorization first.** Deploying to the school server needs the owner's and the school administrator's authorization and an approved maintenance window. The administrator runs these commands on the server host; nobody else needs access to it. The tool was rehearsed only locally (WSL2 Docker, `TEST_REPORT.md`); it has not been run on the school server.
+
+### 8.1 What the tool changes, and what it never touches
+
+It works on **one** container, the existing NetVoice container named with `--container`, and only after recognising it: that container must publish 6000/tcp and 6001/udp (or use the host network and run `main.py`).
+
+| It does | It never does |
+|---|---|
+| Builds an image `netvoice-server:1.5.0-<time>` from `server/` and `server/deploy/Dockerfile` | Remove, stop or change any other container, image, volume or network |
+| Checks Python, OpenSSL, the pinned `cryptography`, the certificate (addresses, CA, validity, key) inside that image, in a throwaway container without network | Touch firewall, iptables, routes, DNS or host network settings; use `sudo`. (Docker itself moves the old container's port-forwarding rules for 6000/6001 to the new container when it starts; no other rule changes) |
+| Saves the old container's configuration (`old-container.json`) and commits it to `netvoice-server-backup:<time>` | Publish a port that the old container did not publish |
+| Sets the old container's restart policy to `no`, stops it, renames it `<name>-backup-<time>` and **keeps** it | Delete the old container or its image; delete anything at all |
+| Creates the new container under the old name with **exactly** the old port mappings, network, restart policy and log settings; certificate, key and CA mounted read-only; read-only file system, `--init`, no capabilities, running as the key's owner | Carry over unknown options: only `--groups`, `--floor`, `--max-talk-seconds`, `--max-clients`, `--stats-interval` (others with `--server-arg`) |
+| Runs the readiness check (TLS identity, version, UDP registration) and restores the old container automatically if it fails | Roll back to an unencrypted server without `--before-publication` |
+
+Every Docker command is written to `<backup-dir>/<name>-<time>/deploy.log`, with `record.json` (what was changed, for rollback). A container managed by Docker Compose or Swarm is refused (section 8.6).
+
+### 8.2 Requirements
+
+- A Linux Docker host (rehearsed with Docker 29.6.1) and `python3` there (the tool uses the standard library only; rehearsed with Python 3.14). The account must be allowed to use Docker.
+- A copy of this repository at the release commit, including `release/trust/netvoice-comm-ca.pem` (the production CA compiled into the app). Without internet, copy it by USB.
+- The base image `python:3.13-slim-trixie` (Debian 13, OpenSSL 3.5 LTS; the rehearsal found OpenSSL 3.5.9). Without internet: `docker save python:3.13-slim-trixie -o base.tar` on a connected machine, then `docker load -i base.tar` on the host, and the wheels folder of section 2 with `--wheels`.
+- The name of the existing NetVoice container (`docker ps`).
+
+### 8.3 Preparation (no interruption)
+
+All of these leave every container running as it is.
+
+1. **Key and certificate request on the host** (the key never leaves it):
+
+   ```bash
+   cd <NetVoice checkout>
+   python3 server/deploy/netvoice_deploy.py request --ip 192.168.3.32 --out-dir /etc/netvoice/tls
+   ```
+
+   This builds the image, checks its runtime, and writes `server.key` (mode 600) and `server.csr` with the image's `certificates.py`. Run it as the account that should own the key: the server container runs as that account. Send only `server.csr` to the owner.
+2. **The owner issues the certificate** on the laptop (CA password typed in the console) and returns `server.pem`:
+
+   ```powershell
+   .venv\Scripts\python server\certificates.py issue --csr server.csr --ip 192.168.3.32 --out server.pem
+   .venv\Scripts\python server\certificates.py inspect server.pem
+   ```
+
+   The administrator saves it as `/etc/netvoice/tls/server.pem`.
+3. **Preflight** (read-only; prints the exact plan):
+
+   ```bash
+   python3 server/deploy/netvoice_deploy.py preflight --container <netvoice container> \
+       --tls-cert /etc/netvoice/tls/server.pem --tls-key /etc/netvoice/tls/server.key --public-ip 192.168.3.32
+   ```
+
+4. **Build and check** (adds an image only; reuse the image tag that `request` printed with `--image`, or add `--wheels <dir>` for an offline build):
+
+   ```bash
+   python3 server/deploy/netvoice_deploy.py build --container <netvoice container> \
+       --tls-cert /etc/netvoice/tls/server.pem --tls-key /etc/netvoice/tls/server.key --public-ip 192.168.3.32
+   ```
+
+   It must end with `BUILD PASSED`. A Python or OpenSSL line past its upstream support is refused; `--accept-distribution-openssl "<vendor and support end>"` accepts one only when the operating-system vendor still ships its security fixes.
+
+### 8.4 Maintenance window
+
+```bash
+python3 server/deploy/netvoice_deploy.py upgrade --container <netvoice container> --confirm <netvoice container> \
+    --tls-cert /etc/netvoice/tls/server.pem --tls-key /etc/netvoice/tls/server.key --public-ip 192.168.3.32 \
+    --image <tag printed by build> --backup-dir /var/backups/netvoice
+```
+
+It ends with `DEPLOYED` (and the interruption time) or `ROLLED BACK`. The readiness check runs from inside the container through 192.168.3.32, so it crosses the host's published ports (rehearsed through the Docker bridge address). If the host does not let a container reach its own published ports, the check fails with a connection error (not an identity error) and the tool rolls back although the server may be healthy. In that case run `upgrade` again with `--no-rollback`, run the LAN check below at once, and roll back with the command the tool prints (section 8.5) if that check fails too.
+
+Then, from a computer on the LAN with the repository:
+
+```powershell
+.venv\Scripts\python server\sim_client.py --server 192.168.3.32 --ca release\trust\netvoice-comm-ca.pem --name ReadinessCheck
+```
+
+and a 1.5.0 phone must show "Secure connection established", talk and listen (section 5, step 6). Only then may the owner publish 1.5.0.
+
+Expected interruption (local rehearsal): 13–15 s when the old container runs 1.3.0, because that server ignores Docker's stop signal and is ended after the 10 s `--stop-timeout`; about 3 s between 1.5.0 containers.
+
+### 8.5 Rollback
+
+- **Automatic:** if the new server does not start steadily or fails the readiness check, the tool restores the old container under its name (rehearsal: 7 s after the failure).
+- **Manual, before 1.5.0 is published:**
+
+  ```bash
+  python3 server/deploy/netvoice_deploy.py rollback --record /var/backups/netvoice/<name>-<time>/record.json \
+      --confirm <netvoice container> --before-publication
+  ```
+
+  `--before-publication` is required to return to an unencrypted server. After publication, 1.5.0 phones never fall back to it: roll back only to an earlier 1.5.0 container (the record of a 1.5.0 → 1.5.0 upgrade needs no flag), or fix forward.
+- The replaced containers stay stopped (`<name>-backup-<time>`, `-rolledback-`, `-failed-`) with the image `netvoice-server-backup:<time>`. When 1.5.0 is accepted, the administrator may remove them by hand (`docker rm <container>`, `docker rmi <image>`); the tool never removes anything.
+
+### 8.6 Compose-managed and non-Docker deployments
+
+- **Docker Compose.** The tool refuses a Compose-managed container, because the next `docker compose up` would recreate it from the old definition, possibly back to 1.3.0. Change only the NetVoice service in the compose file instead, keeping its `ports:` exactly as they are, then run `docker compose up -d <netvoice service>`:
+
+  ```yaml
+    netvoice:
+      image: <tag printed by build>
+      init: true
+      read_only: true
+      tmpfs: [/tmp]
+      user: "<uid>:<gid> of server.key"
+      cap_drop: [ALL]
+      security_opt: [no-new-privileges:true]
+      volumes:
+        - /etc/netvoice/tls/server.pem:/etc/netvoice/tls/server.pem:ro
+        - /etc/netvoice/tls/server.key:/etc/netvoice/tls/server.key:ro
+        - /opt/netvoice/release/trust/netvoice-comm-ca.pem:/etc/netvoice/tls/ca.pem:ro
+      command: ["--tls-cert", "/etc/netvoice/tls/server.pem", "--tls-key", "/etc/netvoice/tls/server.key"]
+      # ports: unchanged ("6000:6000/tcp", "6001:6001/udp")
+  ```
+
+  Keep a copy of the old compose file for rollback, and run `netvoice_deploy.py readiness --container <name> --check-address 192.168.3.32` afterwards. `--allow-compose-managed` lets the tool replace the container anyway; the compose file must then be updated in the same window.
+- **Plain process (no Docker).** Install the dependency into a virtual environment (section 2), run `python -m netvoice.deploycheck --tls-cert … --tls-key … --ca release/trust/netvoice-comm-ca.pem --public-ip 192.168.3.32` from `server/`, keep the old server folder, stop only the old NetVoice process, start 1.5.0 (section 4), and run the readiness check. Rollback before publication: stop 1.5.0 and start the kept 1.3.0 folder.

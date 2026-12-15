@@ -11,3 +11,5 @@ release/archive/** -text
 release/qr/** -text
 website/assets/** -text
 android/app/src/test/resources/update-fixture/** -text
+# Built and run on the Linux Docker host, also from a copied Windows checkout: keep LF as rehearsed.
+server/deploy/** text eol=lf

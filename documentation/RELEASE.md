@@ -51,8 +51,8 @@ Use PowerShell or Command Prompt (password prompts need a real console).
    withdraws exactly the keys in `release/trust/netvoice-comm-denied-keys.txt` (none unless a key was compromised).
 3. **Rehearse and test** with the candidate: `adb -s <serial> install -r release\candidate\1.5.0\netvoice.apk`
    updates a 1.4.0 test phone in place. It can connect only to a 1.5.0 server whose certificate comes from this CA.
-4. **Deploy the server** in the approved window and verify it (`DEPLOYMENT.md`, section 5), including the readiness
-   check with the production CA:
+4. **Deploy the server** in the approved window and verify it (`DEPLOYMENT.md`, sections 5 and 8: the school
+   administrator runs `server/deploy/netvoice_deploy.py`), including the readiness check with the production CA:
 
    ```powershell
    .venv\Scripts\python server\sim_client.py --server 192.168.3.32 --ca release\trust\netvoice-comm-ca.pem --name ReadinessCheck
@@ -70,6 +70,148 @@ Use PowerShell or Command Prompt (password prompts need a real console).
 
    Commit `release/`, then follow sections 3, 4 (redeploy the website: its security text was updated for 1.5.0 and
    must match the repository for the validation in section 6), 5 and 6 with `v1.5.0` in place of `v1.4.0`. The permanent links and QR code do not change.
+
+### 1.5.0 owner commands, in order
+
+Every command below is run by the owner in a local PowerShell window, from `C:\Users\ronal\Documents\NetVoice`, on a
+clean `main` checkout. Passwords are typed only at the hidden prompts, never in a command line. Stop at the first
+failure. Phases A–D publish nothing; phase E pushes commits only (no tag, no release); phase G publishes.
+
+**A. Communication CA (once).** Separate from `netvoice-release.jks` and `netvoice-metadata.p12`.
+
+```powershell
+Set-Location 'C:\Users\ronal\Documents\NetVoice'
+.venv\Scripts\python server\certificates.py create-ca
+.venv\Scripts\python server\certificates.py inspect release\trust\netvoice-comm-ca.pem
+git add release\trust\netvoice-comm-ca.pem
+git commit -m "Add the NetVoice Communication CA certificate (public)"
+```
+
+Back up `C:\Users\ronal\.netvoice-signing\netvoice-comm-ca.p12` offline with the other keys. Never commit or upload it.
+
+**B. School server certificate** (with the administrator, `DEPLOYMENT.md` §8.3). The administrator sends `server.csr`; the
+owner returns `server.pem`:
+
+```powershell
+.venv\Scripts\python server\certificates.py issue --csr server.csr --ip 192.168.3.32 --out server.pem
+.venv\Scripts\python server\certificates.py inspect server.pem
+```
+
+**C. Build, sign and verify the 1.5.0 candidate** (signing passwords at the prompts; output in the ignored
+`release\candidate\1.5.0`):
+
+```powershell
+.venv\Scripts\python release\tools\prepare_release.py check --plan release\plans\1.5.0.json
+.venv\Scripts\python release\tools\prepare_release.py build --plan release\plans\1.5.0.json
+.venv\Scripts\python release\tools\prepare_release.py verify release\candidate\1.5.0 --channel stable --tag v1.5.0
+```
+
+`verify` checks APK Signature Schemes v2 and v3 with the production certificate `c7f55711…cb903c`, versionCode 12,
+the compiled Communication CA and the signed `version.json`.
+
+**D. Update compatibility on the emulator** (no publication): a phone with the published 1.4.0 must update in place
+to the candidate and keep its settings.
+
+```powershell
+adb -s emulator-5590 uninstall com.netvoice.app   # only if a debug build is installed: different signer
+adb -s emulator-5590 install release\netvoice.apk
+# open NetVoice once, set a username and server address, turn Background Listening on
+adb -s emulator-5590 install -r release\candidate\1.5.0\netvoice.apk
+adb -s emulator-5590 shell dumpsys package com.netvoice.app | Select-String versionCode
+```
+
+It must report versionCode 12 without uninstalling, and the settings must still be there.
+
+**E. Push and mandatory CI** (commits only; nothing is published). `release\` still holds 1.4.0 at this point.
+
+```powershell
+$ReleaseRepo = 'boyax18/NetVoice'
+if ((git branch --show-current) -ne 'main' -or (git status --porcelain)) { throw 'Use a clean main checkout.' }
+$ReleaseCommit = (git rev-parse HEAD).Trim()
+git log --oneline origin/main..HEAD
+git push origin main
+if ($LASTEXITCODE -ne 0) { throw 'Push failed.' }
+$CiRun = gh run list --repo $ReleaseRepo --workflow ci.yml --branch main --event push --commit $ReleaseCommit --limit 1 --json databaseId --jq '.[0].databaseId // empty'
+if ($LASTEXITCODE -ne 0 -or -not $CiRun) { throw 'Wait for the mandatory CI run and query again.' }
+gh run watch $CiRun --repo $ReleaseRepo --exit-status
+if ($LASTEXITCODE -ne 0) { throw 'Mandatory CI must pass.' }
+```
+
+**F. School server deployment** in the authorized window (administrator, `DEPLOYMENT.md` §8.4), then the readiness
+check from the laptop on the LAN and a 1.5.0 phone:
+
+```powershell
+.venv\Scripts\python server\sim_client.py --server 192.168.3.32 --ca release\trust\netvoice-comm-ca.pem --name ReadinessCheck
+```
+
+If it fails, the administrator rolls back (`DEPLOYMENT.md` §8.5) and nothing is published.
+
+**G. Publish 1.5.0** (only after F passed). Run each block separately; a block that stops with "query again"
+is simply run again after a few seconds.
+
+```powershell
+$ReleaseRepo = 'boyax18/NetVoice'
+Copy-Item release\candidate\1.5.0\* release\ -Force
+.venv\Scripts\python release\tools\prepare_release.py verify release --channel stable --tag v1.5.0
+if ($LASTEXITCODE -ne 0) { throw 'Local verification failed.' }
+git status --short
+git add release\netvoice.apk release\version.json release\version.json.sig release\SHA256SUMS.txt release\RELEASE_NOTES.md release\release-report.txt
+git commit -m "Release NetVoice 1.5.0"
+$ReleaseCommit = (git rev-parse HEAD).Trim()
+git push origin main
+if ($LASTEXITCODE -ne 0) { throw 'Push failed.' }
+```
+
+```powershell
+$CiRun = gh run list --repo $ReleaseRepo --workflow ci.yml --branch main --event push --commit $ReleaseCommit --limit 1 --json databaseId --jq '.[0].databaseId // empty'
+if ($LASTEXITCODE -ne 0 -or -not $CiRun) { throw 'Wait for the mandatory CI run and query again.' }
+gh run watch $CiRun --repo $ReleaseRepo --exit-status
+if ($LASTEXITCODE -ne 0) { throw 'Mandatory CI must pass before publication.' }
+```
+
+```powershell
+$PagesHead = gh api "repos/$ReleaseRepo/commits/main" --jq .sha
+if ($LASTEXITCODE -ne 0 -or $PagesHead -ne $ReleaseCommit) { throw 'Pages must deploy the commit that passed CI.' }
+gh workflow run pages.yml --repo $ReleaseRepo --ref main
+if ($LASTEXITCODE -ne 0) { throw 'Pages dispatch failed.' }
+```
+
+```powershell
+$PagesRun = gh run list --repo $ReleaseRepo --workflow pages.yml --branch main --event workflow_dispatch --commit $ReleaseCommit --limit 1 --json databaseId --jq '.[0].databaseId // empty'
+if ($LASTEXITCODE -ne 0 -or -not $PagesRun) { throw 'Wait for the Pages run and query again.' }
+gh run watch $PagesRun --repo $ReleaseRepo --exit-status
+if ($LASTEXITCODE -ne 0) { throw 'Pages deployment failed.' }
+```
+
+```powershell
+git tag -a v1.5.0 -m 'NetVoice 1.5.0' $ReleaseCommit
+if ($LASTEXITCODE -ne 0) { throw 'Stable tag creation failed.' }
+git push origin v1.5.0
+if ($LASTEXITCODE -ne 0) { throw 'Stable tag push failed.' }
+gh release create v1.5.0 --repo $ReleaseRepo --verify-tag --draft --title 'NetVoice 1.5.0' `
+  --notes-file release\RELEASE_NOTES.md `
+  release\netvoice.apk release\version.json release\version.json.sig release\SHA256SUMS.txt release\RELEASE_NOTES.md
+if ($LASTEXITCODE -ne 0) { throw 'Draft creation failed.' }
+gh release view v1.5.0 --repo $ReleaseRepo --json tagName,isDraft,isPrerelease,assets,url
+```
+
+Review the draft (five assets), then publish and validate:
+
+```powershell
+gh release edit v1.5.0 --repo $ReleaseRepo --draft=false --latest
+if ($LASTEXITCODE -ne 0) { throw 'Stable release publication failed.' }
+gh workflow run release-validation.yml --repo $ReleaseRepo --ref v1.5.0 -f tag=v1.5.0 -f channel=stable -f check_pages=true
+if ($LASTEXITCODE -ne 0) { throw 'Published release validation dispatch failed.' }
+```
+
+```powershell
+$ValidationRun = gh run list --repo $ReleaseRepo --workflow release-validation.yml --event workflow_dispatch --commit $ReleaseCommit --limit 1 --json databaseId --jq '.[0].databaseId // empty'
+if ($LASTEXITCODE -ne 0 -or -not $ValidationRun) { throw 'Wait for the validation run and query again.' }
+gh run watch $ValidationRun --repo $ReleaseRepo --exit-status
+if ($LASTEXITCODE -ne 0) { throw 'Published release or Pages verification failed.' }
+```
+
+Physical-phone tests follow in actual use (`verification/PHYSICAL_TEST_CHECKLIST.md`); they are deferred, not passed.
 
 ## How the app decides that an update is genuine
 

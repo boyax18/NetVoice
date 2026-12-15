@@ -70,6 +70,10 @@ Full record: `verification/README.md` §6–§9. Emulator results use the `bc166
 | Android JVM, debug build, lint, V-04 | `gradlew.bat --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:lintDebug` at `e4f5bef` | **134/134**, BUILD SUCCESSFUL, lint 0 errors, 42 warnings |
 | Shared test vectors | `protocol/make_test_vectors.py` run twice | Byte-identical; 6 valid, 6 unauthentic, 9 invalid datagrams |
 | Capture scenario failure path (V-03, V-03a) | Stand-in for tshark, with a child process holding the file as dumpcap does; nothing captured, ports 6000/6001 not used | Both `--ca` positions parse. File held 3 s: deleted after retries. Held 15 s: plain message, original error kept, no traceback |
+| I-04 investigation | The session-isolation test alone, 30 runs per tree, without other load | `0f9df04` content: **5/30** failures; `3a9d863` worktree: **2/30** (pre-existing). Every failure: 29 frames accepted, 1 `audio_drop_not_speaker`: the TCP release was handled before the last UDP frame. After the 0.1 s settle (`10eee2a`): **0/60**; full server suite **146 OK** three times |
+| Server suite with the deployment tool | `.venv\Scripts\python -B -m unittest discover -s server/tests` at the deployment-tool commit | **167 OK** (21 new in `test_deploy.py`: OpenSSL policy, certificate checks, container recognition including Compose and Swarm refusal, Docker command allow-list, readiness, container plan) |
+| Release tools, QR and website | `.venv\Scripts\python -B -m unittest discover -s release/tools/tests` at the deployment-tool commit | **44 OK** |
+| Runtime check on the development laptop | `python -m netvoice.deploycheck --runtime-only` (from `server/`) | **NOT READY**, as intended: OpenSSL 3.0.16 is past end of life (D-ENC-11). Python 3.13.7, `cryptography` 51.0.1 and AES-256-GCM: OK |
 
 **Developer emulator smoke test** [emulator, developer]. Setup: emulator-5590, Android 17 / API 37 image; 1.5.0 debug build with a disposable development CA; server bound to 127.0.0.1 and reached from the emulator as 10.0.2.2; a TLS simulated client as the second user. Results:
 
@@ -82,11 +86,28 @@ Full record: `verification/README.md` §6–§9. Emulator results use the `bc166
 
 These are emulator results from the implementation session. They are not independent verification and not physical evidence. The emulator does not suspend its CPU, so the screen-off wake-lock hypothesis still needs a physical phone.
 
+**Deployment tool rehearsal** [local Docker, developer]. WSL2 Ubuntu 26.04 on this laptop, Docker 29.6.1, Python 3.14 on the host. Old server: an image of 1.3.0 (`dc4ddc5`) running as `nvrehearsal-netvoice` with restart `unless-stopped`, published on 127.0.0.1:26000/tcp and 26001/udp (loopback only; the school server and ports 6000/6001 were not used). Disposable development certificates for 127.0.0.1, with `--allow-test-ca`. A decoy container `nvrehearsal-unrelated` ran beside it. Image built from `python:3.13-slim-trixie`: Python 3.13.18, OpenSSL 3.5.9, `cryptography` 51.0.1.
+
+| Step | Result |
+|---|---|
+| Refusals before any change | Refused, each with no container, image or file changed: the decoy and one of the owner's own WSL containers (not NetVoice; inspected only); remapped host ports without `--allow-port-remap`; production mode without `release/trust/netvoice-comm-ca.pem`; a key with mode 644; a missing `--confirm`; a certificate that does not name the requested `--public-ip` (checked inside the built image) |
+| Upgrade 1.3.0 → 1.5.0 | Passed. Interruption **13 s** (old container stopped → new one ready). Readiness from inside the new container: TLSv1.3, server identity verified, `netvoice-server/1.5.0`, UDP voice endpoint registered. `record.json` named the old version 1.3.0 |
+| First run, before two fixes | Interruption was 23 s: the 1.3.0 server runs as PID 1 and ignores SIGTERM, so Docker waited 20 s. New containers now run with `--init`, and the stop timeout defaults to 10 s. A failing upgrade also waited the full 30 s readiness timeout while Docker restarted the crashing server; readiness now fails at once on a restarting container |
+| Rollback to 1.3.0 | Without `--before-publication`: refused. With it: 1.3.0 restored under its name, running, restart policy `unless-stopped` |
+| Deliberately failing upgrade (`--server-arg=--max-clients=0`) | Rolled back automatically after **7 s**; the same old container ID running again; the failed container kept as `…-failed-<time>` for diagnosis |
+| Offline build | `pip download` of the wheels (two `--platform` tags; the documented single-tag command failed for `cffi` and was corrected in `DEPLOYMENT.md` §2), then `build --wheels` with `--network none`: passed |
+| 1.5.0 → 1.5.0 and rollback | Interruption about **3 s**; rollback between 1.5.0 containers needs no flag |
+| Readiness through the published ports | In the runs above the check address 127.0.0.1 is the container's own loopback. A second rehearsal published the 1.3.0 container on the Docker bridge gateway with the real ports (`172.17.0.1:6000/tcp`, `172.17.0.1:6001/udp`, inside the WSL VM only) and used a certificate for 172.17.0.1, so the check crossed the host's published ports as it will through 192.168.3.32. Upgrade passed in **12 s** of interruption; a separate client container then connected through the same ports: TLSv1.3, identity verified for 172.17.0.1, `netvoice-server/1.5.0`, UDP voice endpoint registered. Rollback before publication restored 1.3.0. No `--allow-port-remap` |
+| Unrelated containers | Configuration of the decoy and the owner's WSL containers identical before and after; `deploy.log` names no other container. Docker commands used: build, commit, create, exec, inspect, logs, rename, run (throwaway checks), start, stop, update |
+| `request` (key and CSR on the host) | Key mode 600, folder 700; CSR signature valid with IP 192.168.3.32 and the key's public key; a second request into the same folder refused |
+
+Cleanup: every rehearsal container, image and folder was removed; the image list matched the baseline. Starting WSL also started the owner's unrelated WSL containers through their own restart policies; the tool did not act on them.
+
 **Not yet performed:**
 
-- independent retest of `0f9df04` (S-UDP-10) and `e4f5bef` (V-04), and performance measured again on them;
+- independent retest of `0f9df04` (S-UDP-10), `e4f5bef` (V-04), `10eee2a` (I-04) and the deployment tool, and performance measured again on them;
 - any physical-phone test of 1.5.0, including battery measurement: deferred by the owner, not passed;
-- deployment rehearsal against a production-CA certificate.
+- deployment with the production CA and a server certificate issued by it (the CA does not exist yet), and any run on the school server (needs authorization).
 
 ## NetVoice 1.5.0 server-side encryption tests (ENC-03, 04, 06–09, 15; 2026-12-15)
 
