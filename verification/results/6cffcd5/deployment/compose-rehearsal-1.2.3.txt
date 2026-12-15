@@ -1,0 +1,181 @@
+
+##### 05:51:29 unrelated containers before
+/ssg_finance-app-1 id=3b9f437aab1c started=2026-12-15T21:51:23.082497544Z restarts=2 status=running
+/ssg_finance-db-1 id=afc85852806b started=2026-12-15T21:51:21.200862405Z restarts=0 status=running
+
+##### 05:51:29 baseline: 1.2.3 under Compose
+ Container nvverify-netvoice-1 Created 
+ Container nvverify-netvoice-1 Starting 
+ Container nvverify-netvoice-1 Started 
+server: netvoice-server/1.2.3
+connected as Check123 (client 1), floor=session
+UDP voice endpoint registered
+netvoice-server 1.2.3
+labels project=nvverify service=netvoice; ports={"6000/tcp":[{"HostIp":"172.30.57.1","HostPort":"6000"}],"6001/udp":[{"HostIp":"172.30.57.1","HostPort":"6001"}]}
+
+##### 05:51:36 8.3 step 3 preflight as documented (no flag)
+ERROR: nvverify-netvoice-1: Docker Compose project 'nvverify' (/home/ronald/nvverify/compose-123.yml) manages it; change the NetVoice service there (DEPLOYMENT.md §8.6), or pass --allow-compose-managed and update that file in the same window. Nothing was changed
+exit 1
+
+##### 05:51:37 8.3 step 4 build as documented (no flag)
+ERROR: nvverify-netvoice-1: Docker Compose project 'nvverify' (/home/ronald/nvverify/compose-123.yml) manages it; change the NetVoice service there (DEPLOYMENT.md §8.6), or pass --allow-compose-managed and update that file in the same window. Nothing was changed
+exit 1
+
+##### 05:51:38 build with --allow-compose-managed
+building netvoice-server:1.5.0-20261215T215138Z from python:3.13-slim-trixie
+OK    image runs netvoice-server 1.5.0
+OK    Python 3.13.18
+OK    OpenSSL 3.5.9 29 Sep 2026 (TLS for TCP 6000)
+OK    cryptography 51.0.1 (pinned)
+OK    AES-256-GCM works (UDP 6001)
+OK    server certificate valid until 2027-03-15 UTC, names 172.30.57.1
+OK    certificate names 172.30.57.1
+OK    issued by CN=NetVoice DEVELOPMENT CA (not for production),O=NetVoice (test CA allowed)
+OK    private key matches the certificate and is readable only by its owner
+READY
+BUILD PASSED: netvoice-server:1.5.0-20261215T215138Z is ready; no container was changed. Use --image netvoice-server:1.5.0-20261215T215138Z with upgrade.
+exit 0
+image=netvoice-server:1.5.0-20261215T215138Z
+
+##### 05:51:42 8.6 upgrade: docker compose up -d netvoice with the edited file
+ Container nvverify-netvoice-1 Recreated 
+ Container nvverify-netvoice-1 Starting 
+ Container nvverify-netvoice-1 Started 
+      NetVoice server 1.5.0 ready: TCP 6000 (TLS), UDP 6001 (AES-256-GCM), floor=session, groups: 1=General, 2=Staff, 3=Trainees
+      TLS certificate for 172.30.57.1; issuer CN=NetVoice DEVELOPMENT CA (not for production),O=NetVoice; valid until 2027-03-15 UTC; SHA-256 83e81491ff9581ede5f667db58b08e86137a9d52567871622e92dce93361fe43
+      secure connection: TLSv1.3, server identity verified for 172.30.57.1
+      server: netvoice-server/1.5.0
+      connected as ReadinessCheck (client 1), floor=session
+      UDP voice endpoint registered
+OK    readiness check through 172.30.57.1
+READY
+readiness exit 0; compose up -> READY 13.573664334 s
+labels project=nvverify service=netvoice; image=netvoice-server:1.5.0-20261215T215138Z; user=1000:1000; readonly=true; capdrop=[ALL]; ports={"6000/tcp":[{"HostIp":"172.30.57.1","HostPort":"6000"}],"6001/udp":[{"HostIp":"172.30.57.1","HostPort":"6001"}]}
+nvverify-netvoice-1 netvoice-server:1.5.0-20261215T215138Z Up 2 seconds
+NetVoice server 1.5.0 ready: TCP 6000 (TLS), UDP 6001 (AES-256-GCM), floor=session, groups: 1=General, 2=Staff, 3=Trainees
+TLS certificate for 172.30.57.1; issuer CN=NetVoice DEVELOPMENT CA (not for production),O=NetVoice; valid until 2027-03-15 UTC; SHA-256 83e81491ff9581ede5f667db58b08e86137a9d52567871622e92dce93361fe43
+  Unclassified: 172.30.57.2 (not in the TLS certificate)
+
+##### 05:51:57 8.6 rollback: docker compose up -d with the kept 1.2.3 file
+ Container nvverify-netvoice-1 Recreated 
+ Container nvverify-netvoice-1 Starting 
+ Container nvverify-netvoice-1 Started 
+server: netvoice-server/1.2.3
+connected as Check123 (client 1), floor=session
+UDP voice endpoint registered
+netvoice-server 1.2.3
+rollback -> 1.2.3 serving 4.839156819 s
+nvverify-netvoice-1 nvverify-netvoice:1.2.3 Up 4 seconds
+
+##### 05:52:02 OFFLINE build: pinned wheels, docker build --network none
+
+[notice] A new release of pip is available: 26.2.2 -> 26.3.1
+[notice] To update, run: pip install --upgrade pip
+cffi-2.1.1-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
+cryptography-51.0.1-cp311-abi3-manylinux_2_34_x86_64.whl
+pycparser-3.12-py3-none-any.whl
+building netvoice-server:1.5.0-20261215T215206Z from python:3.13-slim-trixie (offline, supplied wheels)
+OK    image runs netvoice-server 1.5.0
+OK    Python 3.13.18
+OK    OpenSSL 3.5.9 29 Sep 2026 (TLS for TCP 6000)
+OK    cryptography 51.0.1 (pinned)
+OK    AES-256-GCM works (UDP 6001)
+OK    server certificate valid until 2027-03-15 UTC, names 172.30.57.1
+OK    certificate names 172.30.57.1
+OK    issued by CN=NetVoice DEVELOPMENT CA (not for production),O=NetVoice (test CA allowed)
+OK    private key matches the certificate and is readable only by its owner
+BUILD PASSED: netvoice-server:1.5.0-20261215T215206Z is ready; no container was changed. Use --image netvoice-server:1.5.0-20261215T215206Z with upgrade.
+offline image built
+
+##### 05:52:11 TOOL route from the Compose-managed 1.2.3 container (--allow-compose-managed)
+OK    Python 3.13.18
+OK    OpenSSL 3.5.9 29 Sep 2026 (TLS for TCP 6000)
+OK    cryptography 51.0.1 (pinned)
+OK    AES-256-GCM works (UDP 6001)
+OK    server certificate valid until 2027-03-15 UTC, names 172.30.57.1
+OK    certificate names 172.30.57.1
+OK    issued by CN=NetVoice DEVELOPMENT CA (not for production),O=NetVoice (test CA allowed)
+OK    private key matches the certificate and is readable only by its owner
+READY
+OK    backup: netvoice-server-backup:20261215T215211Z, /home/ronald/nvverify/backups/nvverify-netvoice-1-20261215T215211Z
+OK    created nvverify-netvoice-1-netvoice-1.5.0-20261215T215211Z; stopping nvverify-netvoice-1 now (service interruption starts)
+OK    readiness check through 172.30.57.1
+DEPLOYED nvverify-netvoice-1: NetVoice server 1.5.0 in 14 s of interruption. Record: /home/ronald/nvverify/backups/nvverify-netvoice-1-20261215T215211Z/record.json
+Next: the readiness check from another computer on the LAN and a 1.5.0 phone (DEPLOYMENT.md §8). The previous container is kept as nvverify-netvoice-1-backup-20261215T215211Z.
+exit 0
+record /home/ronald/nvverify/backups/nvverify-netvoice-1-20261215T215211Z/record.json
+{'status': 'deployed', 'old_version': '1.2.3', 'new_version': '1.5.0', 'backup_name': 'nvverify-netvoice-1-backup-20261215T215211Z'}
+new container: project= image=netvoice-server:1.5.0-20261215T215138Z ports={"6000/tcp":[{"HostIp":"172.30.57.1","HostPort":"6000"}],"6001/udp":[{"HostIp":"172.30.57.1","HostPort":"6001"}]} network=nvverify_default restart=unless-stopped
+nvverify-netvoice-1-backup-20261215T215211Z nvverify-netvoice:1.2.3 Exited (137) 4 seconds ago
+
+##### 05:52:33 rollback guard: without --before-publication
+ERROR: the saved server is version 1.2.3 without encryption. NetVoice 1.5.0 apps never fall back to it, so this rollback is allowed only before 1.5.0 is published. If it has not been published, add --before-publication
+exit 1
+
+##### 05:52:33 rollback with --before-publication
+restored nvverify-netvoice-1 (container fc752576a651); the new container is kept as nvverify-netvoice-1-rolledback-20261215T215233Z
+ROLLED BACK nvverify-netvoice-1 to the saved container (1.2.3).
+exit 0
+server: netvoice-server/1.2.3
+connected as Check123 (client 1), floor=session
+UDP voice endpoint registered
+netvoice-server 1.2.3
+rollback 5.452509761 s
+restored: project=nvverify restart=unless-stopped
+
+##### 05:52:39 AUTOMATIC RECOVERY: readiness through an address the certificate does not name (127.0.0.1)
+READY
+OK    backup: netvoice-server-backup:20261215T215239Z, /home/ronald/nvverify/backups/nvverify-netvoice-1-20261215T215239Z
+OK    created nvverify-netvoice-1-netvoice-1.5.0-20261215T215239Z; stopping nvverify-netvoice-1 now (service interruption starts)
+FAIL  readiness check through 127.0.0.1 failed:
+server identity verification failed: IP address mismatch, certificate is not valid for '127.0.0.1'.. Nothing was sent.
+rolling back to the saved container ...
+restored nvverify-netvoice-1 (container fc752576a651); the new container is kept as nvverify-netvoice-1-failed-20261215T215239Z
+ROLLED BACK after 19 s: nvverify-netvoice-1 runs the previous server again. Record: /home/ronald/nvverify/backups/nvverify-netvoice-1-20261215T215239Z/record.json
+exit 1
+server: netvoice-server/1.2.3
+connected as Check123 (client 1), floor=session
+UDP voice endpoint registered
+netvoice-server 1.2.3
+nvverify-netvoice-1-failed-20261215T215239Z Exited (143) 5 seconds ago
+nvverify-netvoice-1-rolledback-20261215T215233Z Exited (143) 29 seconds ago
+nvverify-netvoice-1 Up 3 seconds
+
+##### 05:53:03 COMPOSE OWNERSHIP after a tool upgrade: the next 'docker compose up -d' with the unchanged file
+DEPLOYED nvverify-netvoice-1: NetVoice server 1.5.0 in 15 s of interruption. Record: /home/ronald/nvverify/backups/nvverify-netvoice-1-20261215T215303Z/record.json
+nvverify-netvoice-1 netvoice-server:1.5.0-20261215T215138Z Up 3 seconds
+nvverify-netvoice-1-failed-20261215T215239Z netvoice-server:1.5.0-20261215T215138Z Exited (143) 24 seconds ago
+nvverify-netvoice-1-rolledback-20261215T215233Z netvoice-server:1.5.0-20261215T215138Z Exited (143) 48 seconds ago
+nvverify-netvoice-1-backup-20261215T215303Z nvverify-netvoice:1.2.3 Exited (137) 4 seconds ago
+ Container nvverify-netvoice-1-backup-20261215T215303Z Starting 
+Error response from daemon: failed to set up container networking: driver failed programming external connectivity on endpoint nvverify-netvoice-1-backup-20261215T215303Z (2946aa3dbdf707dc11191b7dba3841720dd81a4404ea47a540e67284430fb917): Bind for 172.30.57.1:6000 failed: port is already allocated
+compose up exit 1
+nvverify-netvoice-1 netvoice-server:1.5.0-20261215T215138Z Up 6 seconds
+nvverify-netvoice-1-failed-20261215T215239Z netvoice-server:1.5.0-20261215T215138Z Exited (143) 27 seconds ago
+nvverify-netvoice-1-rolledback-20261215T215233Z netvoice-server:1.5.0-20261215T215138Z Exited (143) 51 seconds ago
+nvverify-netvoice-1-backup-20261215T215303Z nvverify-netvoice:1.2.3 Exited (137) 8 seconds ago
+netvoice-server 1.5.0
+
+##### 05:53:26 unrelated containers after
+/ssg_finance-app-1 id=3b9f437aab1c started=2026-12-15T21:51:23.082497544Z restarts=2 status=running
+/ssg_finance-db-1 id=afc85852806b started=2026-12-15T21:51:21.200862405Z restarts=0 status=running
+UNRELATED UNCHANGED
+
+##### 05:53:27 cleanup of the rehearsal's own objects
+removed nvverify-netvoice-1
+removed nvverify-netvoice-1-failed-20261215T215239Z
+removed nvverify-netvoice-1-rolledback-20261215T215233Z
+removed nvverify-netvoice-1-backup-20261215T215303Z
+ Network nvverify_default Removing 
+ Network nvverify_default Removed 
+removed netvoice-server-backup:20261215T215303Z
+removed netvoice-server-backup:20261215T215239Z
+removed netvoice-server-backup:20261215T215211Z
+removed netvoice-server:1.5.0-20261215T215206Z
+removed netvoice-server:1.5.0-20261215T215138Z
+removed nvverify-netvoice:1.2.3
+ssg_finance-app-1
+ssg_finance-db-1
+vigorous_lamarr
+
+##### 05:53:34 done

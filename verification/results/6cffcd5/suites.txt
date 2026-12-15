@@ -1,0 +1,42 @@
+== server unit tests run 1
+Ran 146 tests in 20.707s
+
+OK
+== server unit tests run 2
+Ran 146 tests in 20.882s
+
+OK
+== server unit tests run 3
+Ran 146 tests in 20.595s
+
+OK
+== isolation test (discover -k), 30 runs
+failures 0/30
+
+== 6cffcd5
+== server unit tests run 1
+Ran 167 tests in 21.319s
+
+OK
+== server unit tests run 2
+Ran 167 tests in 21.289s
+
+OK
+== server unit tests run 3
+Ran 167 tests in 21.004s
+
+OK
+== release tools
+Ran 44 tests in 50.401s
+
+OK
+
+== 96d0343 Android and vectors
+== vectors
+byte-identical
+build normal: exit 0; COMM_DENIED_KEYS=COMM_DENIED_KEYS = ""
+build denied-k1: exit 0; COMM_DENIED_KEYS=COMM_DENIED_KEYS = "ef6e5866d87bcfe69b49c1be7a0c3aef133449f763cebd615d86fb3df5f25b01"
+build denied-ca: exit 0; COMM_DENIED_KEYS=COMM_DENIED_KEYS = "287bc2261049c815d37e01dceeb2e85fda76c318a0250e065c1edf6f14f80e6f"
+build malformed: exit 1; COMM_DENIED_KEYS=COMM_DENIED_KEYS = "287bc2261049c815d37e01dceeb2e85fda76c318a0250e065c1edf6f14f80e6f"
+netvoice-comm-denied-keys.txt line 1 is not a lowercase 64-digit hexadecimal SHA-256 value (server/certificates.py inspect prints it)
+JVM tests 134, failures 0; lint 0 errors, 40 warnings

@@ -1,0 +1,480 @@
+{
+  "started": "2026-12-16T05:59:32",
+  "emulator_running": true,
+  "v1_server": "C:\\Users\\ronal\\AppData\\Local\\Temp\\claude\\s\\167286474567\\scratchpad\\verify\\wt-v1.4.0\\server",
+  "v2_server": "C:\\Users\\ronal\\AppData\\Local\\Temp\\claude\\s\\167286474567\\scratchpad\\verify\\wt-6cffcd5\\server",
+  "runs": [
+    {
+      "protocol": 1,
+      "idle_working_set_mb": 26.4,
+      "setup_ms": {
+        "tcp_connect": {
+          "n": 30,
+          "median": 2.256,
+          "p95": 9.754,
+          "p99": 30.019,
+          "max": 30.019,
+          "mean": 3.792
+        },
+        "tls_handshake": {
+          "n": 30,
+          "median": 0.0,
+          "p95": 0.0,
+          "p99": 0.0,
+          "max": 0.0,
+          "mean": 0.0
+        },
+        "hello_rtt": {
+          "n": 30,
+          "median": 1.306,
+          "p95": 4.762,
+          "p99": 5.157,
+          "max": 5.157,
+          "mean": 1.679
+        },
+        "total": {
+          "n": 30,
+          "median": 4.767,
+          "p95": 31.999,
+          "p99": 32.294,
+          "max": 32.294,
+          "mean": 7.195
+        }
+      },
+      "ptt_response_ms": {
+        "n": 40,
+        "median": 0.967,
+        "p95": 3.974,
+        "p99": 35.243,
+        "max": 35.243,
+        "mean": 2.081
+      },
+      "voice_1to1": {
+        "frames": 500,
+        "received": 500,
+        "intact": 500,
+        "loss": 0,
+        "latency_ms": {
+          "n": 500,
+          "median": 0.375,
+          "p95": 0.703,
+          "p99": 2.571,
+          "max": 18.961,
+          "mean": 0.513
+        },
+        "jitter_ms": 0.117,
+        "server_cpu_ms": 31.2
+      },
+      "fanout": {
+        "listeners_10": {
+          "expected_deliveries": 2500,
+          "delivered": 2500,
+          "intact": 2500,
+          "loss": 0,
+          "latency_ms": {
+            "n": 2500,
+            "median": 0.873,
+            "p95": 3.029,
+            "p99": 21.41,
+            "max": 115.666,
+            "mean": 1.791
+          },
+          "server_cpu_ms": 156.2,
+          "server_cpu_us_per_delivery": 62.5,
+          "server_working_set_mb": 28.3
+        },
+        "listeners_40": {
+          "expected_deliveries": 10000,
+          "delivered": 10000,
+          "intact": 10000,
+          "loss": 0,
+          "latency_ms": {
+            "n": 10000,
+            "median": 1.858,
+            "p95": 20.352,
+            "p99": 40.57,
+            "max": 56.937,
+            "mean": 4.407
+          },
+          "server_cpu_ms": 859.4,
+          "server_cpu_us_per_delivery": 85.94,
+          "server_working_set_mb": 30.7
+        }
+      },
+      "concurrent_3x10": {
+        "expected_deliveries": 7500,
+        "delivered": 7500,
+        "intact": 7500,
+        "loss": 0,
+        "latency_ms": {
+          "n": 7500,
+          "median": 0.955,
+          "p95": 5.153,
+          "p99": 24.581,
+          "max": 37.886,
+          "mean": 1.851
+        },
+        "server_cpu_ms": 656.2,
+        "server_cpu_us_per_delivery": 87.5
+      },
+      "final_working_set_mb": 31.8,
+      "peak_working_set_mb": 31.8,
+      "label": "v1.4.0",
+      "run": 1
+    },
+    {
+      "protocol": 2,
+      "idle_working_set_mb": 33.6,
+      "setup_ms": {
+        "tcp_connect": {
+          "n": 30,
+          "median": 2.074,
+          "p95": 9.236,
+          "p99": 24.393,
+          "max": 24.393,
+          "mean": 3.425
+        },
+        "tls_handshake": {
+          "n": 30,
+          "median": 3.869,
+          "p95": 9.156,
+          "p99": 10.954,
+          "max": 10.954,
+          "mean": 4.488
+        },
+        "hello_rtt": {
+          "n": 30,
+          "median": 18.295,
+          "p95": 27.469,
+          "p99": 40.741,
+          "max": 40.741,
+          "mean": 19.351
+        },
+        "total": {
+          "n": 30,
+          "median": 28.983,
+          "p95": 67.338,
+          "p99": 85.174,
+          "max": 85.174,
+          "mean": 35.617
+        }
+      },
+      "ptt_response_ms": {
+        "n": 40,
+        "median": 7.383,
+        "p95": 16.399,
+        "p99": 22.755,
+        "max": 22.755,
+        "mean": 8.401
+      },
+      "voice_1to1": {
+        "frames": 500,
+        "received": 500,
+        "intact": 500,
+        "loss": 0,
+        "latency_ms": {
+          "n": 500,
+          "median": 0.624,
+          "p95": 1.064,
+          "p99": 3.058,
+          "max": 32.567,
+          "mean": 0.757
+        },
+        "jitter_ms": 0.182,
+        "server_cpu_ms": 203.1
+      },
+      "fanout": {
+        "listeners_10": {
+          "expected_deliveries": 2500,
+          "delivered": 2500,
+          "intact": 2500,
+          "loss": 0,
+          "latency_ms": {
+            "n": 2500,
+            "median": 0.837,
+            "p95": 1.325,
+            "p99": 1.657,
+            "max": 2.815,
+            "mean": 0.859
+          },
+          "server_cpu_ms": 187.5,
+          "server_cpu_us_per_delivery": 75.0,
+          "server_working_set_mb": 36.7
+        },
+        "listeners_40": {
+          "expected_deliveries": 10000,
+          "delivered": 10000,
+          "intact": 10000,
+          "loss": 0,
+          "latency_ms": {
+            "n": 10000,
+            "median": 1.876,
+            "p95": 244.213,
+            "p99": 347.494,
+            "max": 390.462,
+            "mean": 32.242
+          },
+          "server_cpu_ms": 609.4,
+          "server_cpu_us_per_delivery": 60.94,
+          "server_working_set_mb": 40.9
+        }
+      },
+      "concurrent_3x10": {
+        "expected_deliveries": 7500,
+        "delivered": 7500,
+        "intact": 7500,
+        "loss": 0,
+        "latency_ms": {
+          "n": 7500,
+          "median": 1.176,
+          "p95": 5.552,
+          "p99": 62.035,
+          "max": 80.295,
+          "mean": 2.988
+        },
+        "server_cpu_ms": 750.0,
+        "server_cpu_us_per_delivery": 100.0
+      },
+      "final_working_set_mb": 42.8,
+      "peak_working_set_mb": 42.8,
+      "label": "v1.5.0",
+      "run": 1
+    },
+    {
+      "protocol": 1,
+      "idle_working_set_mb": 26.6,
+      "setup_ms": {
+        "tcp_connect": {
+          "n": 30,
+          "median": 1.783,
+          "p95": 13.203,
+          "p99": 22.681,
+          "max": 22.681,
+          "mean": 3.021
+        },
+        "tls_handshake": {
+          "n": 30,
+          "median": 0.0,
+          "p95": 0.0,
+          "p99": 0.0,
+          "max": 0.0,
+          "mean": 0.0
+        },
+        "hello_rtt": {
+          "n": 30,
+          "median": 1.041,
+          "p95": 3.509,
+          "p99": 3.797,
+          "max": 3.797,
+          "mean": 1.366
+        },
+        "total": {
+          "n": 30,
+          "median": 3.896,
+          "p95": 15.702,
+          "p99": 26.158,
+          "max": 26.158,
+          "mean": 5.674
+        }
+      },
+      "ptt_response_ms": {
+        "n": 40,
+        "median": 1.106,
+        "p95": 2.537,
+        "p99": 5.901,
+        "max": 5.901,
+        "mean": 1.4
+      },
+      "voice_1to1": {
+        "frames": 500,
+        "received": 500,
+        "intact": 500,
+        "loss": 0,
+        "latency_ms": {
+          "n": 500,
+          "median": 0.488,
+          "p95": 0.923,
+          "p99": 2.253,
+          "max": 3.067,
+          "mean": 0.543
+        },
+        "jitter_ms": 0.176,
+        "server_cpu_ms": 156.2
+      },
+      "fanout": {
+        "listeners_10": {
+          "expected_deliveries": 2500,
+          "delivered": 2500,
+          "intact": 2500,
+          "loss": 0,
+          "latency_ms": {
+            "n": 2500,
+            "median": 0.609,
+            "p95": 1.337,
+            "p99": 2.205,
+            "max": 3.683,
+            "mean": 0.712
+          },
+          "server_cpu_ms": 171.9,
+          "server_cpu_us_per_delivery": 68.75,
+          "server_working_set_mb": 28.5
+        },
+        "listeners_40": {
+          "expected_deliveries": 10000,
+          "delivered": 10000,
+          "intact": 10000,
+          "loss": 0,
+          "latency_ms": {
+            "n": 10000,
+            "median": 1.756,
+            "p95": 48.315,
+            "p99": 92.131,
+            "max": 105.009,
+            "mean": 6.728
+          },
+          "server_cpu_ms": 562.5,
+          "server_cpu_us_per_delivery": 56.25,
+          "server_working_set_mb": 30.7
+        }
+      },
+      "concurrent_3x10": {
+        "expected_deliveries": 7500,
+        "delivered": 7500,
+        "intact": 7500,
+        "loss": 0,
+        "latency_ms": {
+          "n": 7500,
+          "median": 0.874,
+          "p95": 269.966,
+          "p99": 335.004,
+          "max": 360.747,
+          "mean": 31.813
+        },
+        "server_cpu_ms": 625.0,
+        "server_cpu_us_per_delivery": 83.33
+      },
+      "final_working_set_mb": 31.7,
+      "peak_working_set_mb": 32.1,
+      "label": "v1.4.0",
+      "run": 2
+    },
+    {
+      "protocol": 2,
+      "idle_working_set_mb": 33.3,
+      "setup_ms": {
+        "tcp_connect": {
+          "n": 30,
+          "median": 1.725,
+          "p95": 23.294,
+          "p99": 24.756,
+          "max": 24.756,
+          "mean": 4.56
+        },
+        "tls_handshake": {
+          "n": 30,
+          "median": 3.579,
+          "p95": 7.128,
+          "p99": 8.602,
+          "max": 8.602,
+          "mean": 4.099
+        },
+        "hello_rtt": {
+          "n": 30,
+          "median": 18.793,
+          "p95": 26.372,
+          "p99": 34.631,
+          "max": 34.631,
+          "mean": 18.576
+        },
+        "total": {
+          "n": 30,
+          "median": 28.944,
+          "p95": 45.914,
+          "p99": 58.619,
+          "max": 58.619,
+          "mean": 32.07
+        }
+      },
+      "ptt_response_ms": {
+        "n": 40,
+        "median": 6.757,
+        "p95": 16.031,
+        "p99": 18.566,
+        "max": 18.566,
+        "mean": 7.709
+      },
+      "voice_1to1": {
+        "frames": 500,
+        "received": 500,
+        "intact": 500,
+        "loss": 0,
+        "latency_ms": {
+          "n": 500,
+          "median": 0.663,
+          "p95": 1.021,
+          "p99": 1.997,
+          "max": 2.943,
+          "mean": 0.707
+        },
+        "jitter_ms": 0.213,
+        "server_cpu_ms": 234.4
+      },
+      "fanout": {
+        "listeners_10": {
+          "expected_deliveries": 2500,
+          "delivered": 2500,
+          "intact": 2500,
+          "loss": 0,
+          "latency_ms": {
+            "n": 2500,
+            "median": 0.713,
+            "p95": 1.329,
+            "p99": 2.984,
+            "max": 5.224,
+            "mean": 0.8
+          },
+          "server_cpu_ms": 203.1,
+          "server_cpu_us_per_delivery": 81.25,
+          "server_working_set_mb": 36.5
+        },
+        "listeners_40": {
+          "expected_deliveries": 10000,
+          "delivered": 10000,
+          "intact": 10000,
+          "loss": 0,
+          "latency_ms": {
+            "n": 10000,
+            "median": 1.669,
+            "p95": 3.072,
+            "p99": 3.783,
+            "max": 6.809,
+            "mean": 1.744
+          },
+          "server_cpu_ms": 578.1,
+          "server_cpu_us_per_delivery": 57.81,
+          "server_working_set_mb": 40.0
+        }
+      },
+      "concurrent_3x10": {
+        "expected_deliveries": 7500,
+        "delivered": 7500,
+        "intact": 7500,
+        "loss": 0,
+        "latency_ms": {
+          "n": 7500,
+          "median": 0.931,
+          "p95": 1.677,
+          "p99": 2.828,
+          "max": 12.365,
+          "mean": 1.01
+        },
+        "server_cpu_ms": 546.9,
+        "server_cpu_us_per_delivery": 72.92
+      },
+      "final_working_set_mb": 38.5,
+      "peak_working_set_mb": 41.5,
+      "label": "v1.5.0",
+      "run": 2
+    }
+  ]
+}

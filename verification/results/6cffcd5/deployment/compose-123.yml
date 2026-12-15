@@ -1,0 +1,12 @@
+# Stand-in for the school's Compose deployment of 1.2.3 (project name given with -p).
+services:
+  netvoice:
+    build: ./v123
+    image: nvverify-netvoice:1.2.3
+    restart: unless-stopped
+    command: ["python3", "server/main.py", "--stats-interval", "10"]
+    ports: ["172.30.57.1:6000:6000/tcp", "172.30.57.1:6001:6001/udp"]
+networks:
+  default:
+    ipam:
+      config: [{subnet: 172.30.57.0/24, gateway: 172.30.57.1}]

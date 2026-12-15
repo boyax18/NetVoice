@@ -1,0 +1,21 @@
+# DEPLOYMENT.md §8.6 applied to compose-123.yml: only the NetVoice service changes; ports unchanged.
+services:
+  netvoice:
+    image: __IMAGE__
+    init: true
+    read_only: true
+    tmpfs: [/tmp]
+    user: "__UID__"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    volumes:
+      - __TLS__/server.pem:/etc/netvoice/tls/server.pem:ro
+      - __TLS__/server.key:/etc/netvoice/tls/server.key:ro
+      - __TLS__/dev-ca.pem:/etc/netvoice/tls/ca.pem:ro
+    command: ["--tls-cert", "/etc/netvoice/tls/server.pem", "--tls-key", "/etc/netvoice/tls/server.key"]
+    ports: ["172.30.57.1:6000:6000/tcp", "172.30.57.1:6001:6001/udp"]
+networks:
+  default:
+    ipam:
+      config: [{subnet: 172.30.57.0/24, gateway: 172.30.57.1}]
