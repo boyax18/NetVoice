@@ -45,7 +45,7 @@ jobs:
       - name: Release tooling, QR code and website tests (throwaway keys only)
         run: python -m unittest discover -s release/tools/tests -v
       - name: Verify committed production artifacts using public trust anchors
-        run: python release/tools/prepare_release.py verify release --channel stable --tag v1.4.0
+        run: python release/tools/prepare_release.py verify release --channel stable --tag v1.5.0
 
   android:
     name: Android unit tests, debug build and release guard
