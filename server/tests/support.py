@@ -69,6 +69,8 @@ class TestPki:
     def _write(self, name: str, data: bytes) -> Path:
         path = self.dir / name
         path.write_bytes(data)
+        if name.endswith(".key"):
+            path.chmod(0o600)  # on Linux the server refuses a private key that other users can read
         return path
 
     def _issue_with(self, ca_key: Any, name: str, ips: list[str], **options: Any) -> tuple[Path, Path]:
